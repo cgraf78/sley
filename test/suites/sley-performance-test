@@ -1235,7 +1235,7 @@ echo "=== sley: fix performance ==="
 repo=$(_new_perf_repo)
 _write_changed_tree "$repo" "$SLEY_PERF_CHANGED_FILES"
 autoformat_state=$(_tmpdir)
-fix_chunks=$(((SLEY_PERF_CHANGED_FILES + FIX_FORMAT_CHUNK_FILES - 1) / \
+fix_chunks=$(((SLEY_PERF_CHANGED_FILES + FIX_FORMAT_CHUNK_FILES - 1) /
   FIX_FORMAT_CHUNK_FILES))
 export SLEY_PERF_AUTOFORMAT_COUNT_FILE="$autoformat_state/count"
 export SLEY_PERF_AUTOFORMAT_ARGS_PREFIX="$autoformat_state/args"
@@ -1268,7 +1268,7 @@ for changed_count in 1 10 50 300; do
   repo=$(_new_perf_repo)
   _write_staged_changed_tree "$repo" "$changed_count"
   autoformat_state=$(_tmpdir)
-  ready_fix_chunks=$(((changed_count + READY_FIX_FORMAT_CHUNK_FILES - 1) / \
+  ready_fix_chunks=$(((changed_count + READY_FIX_FORMAT_CHUNK_FILES - 1) /
     READY_FIX_FORMAT_CHUNK_FILES))
   export SLEY_PERF_AUTOFORMAT_COUNT_FILE="$autoformat_state/count"
   export SLEY_PERF_AUTOFORMAT_ARGS_PREFIX="$autoformat_state/args"
@@ -1343,7 +1343,7 @@ _assert_file_content "ready --fix mixed perf: enumerates staged names once" \
 unset SLEY_PERF_STAGED_NAME_COUNT_FILE
 
 printf '0\n' >"$SLEY_PERF_AUTOFORMAT_COUNT_FILE"
-mixed_ready_fix_chunks=$(((SLEY_PERF_CHANGED_FILES - 1 + \
+mixed_ready_fix_chunks=$(((SLEY_PERF_CHANGED_FILES - 1 +
   READY_FIX_FORMAT_CHUNK_FILES - 1) / READY_FIX_FORMAT_CHUNK_FILES))
 mixed_ready_fix_invocations=$((1 + mixed_ready_fix_chunks))
 _measure_perf_stats "ready --fix mixed perf: ${SLEY_PERF_CHANGED_FILES} staged plus one partial" 30 "$repo" \

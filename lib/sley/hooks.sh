@@ -137,7 +137,7 @@ _sley_hook_lint_needs_bounded_input() {
   # The reserve covers executable/interpreter arguments, auxiliary vectors,
   # alignment, and platform-specific accounting. Sixteen bytes per path
   # conservatively covers its argv pointer plus alignment on 64-bit hosts.
-  required_bytes=$((environment_bytes + environment_pointer_bytes + \
+  required_bytes=$((environment_bytes + environment_pointer_bytes +
     path_bytes + (count + 4) * 16 + 32768))
   [[ "$required_bytes" -ge "$arg_max" ]]
 }

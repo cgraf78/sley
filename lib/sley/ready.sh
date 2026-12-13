@@ -105,9 +105,9 @@ _sley_ready_register_owned_process() {
   record_tmp=$_sley_ready_owned_record.tmp.$BASHPID
   (umask 077 && printf '%s\t%s\t%s\n' \
     "$process_pid" "$process_identity" "$process_group" >"$record_tmp") || {
-    rm -f -- "$record_tmp"
-    return 1
-  }
+      rm -f -- "$record_tmp"
+      return 1
+    }
   mv -f -- "$record_tmp" "$_sley_ready_owned_record" || {
     rm -f -- "$record_tmp"
     return 1
@@ -1897,9 +1897,9 @@ _sley_ready_impl() {
           if [[ "${#_fix_batch_files[@]}" -gt 0 ]]; then
             _fix_batch_file=$(mktemp \
               "${TMPDIR:-/tmp}/sley-ready-format-files.XXXXXX") || {
-              _sley_ready_cleanup
-              return 2
-            }
+                _sley_ready_cleanup
+                return 2
+              }
             if ! printf '%s\n' "$_fix_batch_files_text" >"$_fix_batch_file"; then
               _sley_ready_cleanup
               return 2
