@@ -629,7 +629,8 @@ def write(payload: dict[str, Any]) -> dict[str, Any]:
         "key": key,
         "status": "passed",
         "exit_code": 0,
-        "completed_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        # Standalone verification supports Python without datetime.UTC.
+        "completed_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),  # noqa: UP017
         "repo": material["repo"],
         "scope": material["scope"],
         "base": material["metadata"]["base"],

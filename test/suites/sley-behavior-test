@@ -7340,8 +7340,8 @@ cache_race_out=$(_tmpdir)/race-out.txt
 : >"$cache_race_out"
 (cd "$cache_race_repo" &&
   XDG_CONFIG_HOME="$(_sley_test_xdg_config_home)" \
-  XDG_CACHE_HOME="$SLEY_TEST_XDG_CACHE_HOME" \
-  GIT_CONFIG_GLOBAL="$cache_race_repo/.gitconfig-test" \
+    XDG_CACHE_HOME="$SLEY_TEST_XDG_CACHE_HOME" \
+    GIT_CONFIG_GLOBAL="$cache_race_repo/.gitconfig-test" \
     "$SLEY" verify --run-required --explain-cache >"$cache_race_out" 2>&1) &
 cache_race_pid=$!
 cache_race_seen=0
@@ -7391,8 +7391,8 @@ cache_sig_out=$(_tmpdir)/signal-out.txt
 : >"$cache_sig_out"
 (cd "$cache_race_repo" &&
   XDG_CONFIG_HOME="$(_sley_test_xdg_config_home)" \
-  XDG_CACHE_HOME="$SLEY_TEST_XDG_CACHE_HOME" \
-  GIT_CONFIG_GLOBAL="$cache_race_repo/.gitconfig-test" \
+    XDG_CACHE_HOME="$SLEY_TEST_XDG_CACHE_HOME" \
+    GIT_CONFIG_GLOBAL="$cache_race_repo/.gitconfig-test" \
     exec "$SLEY" verify --run-required --explain-cache >"$cache_sig_out" 2>&1) &
 cache_sig_pid=$!
 cache_sig_seen=0

@@ -991,7 +991,7 @@ PYTHON
 
 echo "=== sley: interactive sourced ready ==="
 
-rm -f "$sync_dir"/*
+rm -f "${sync_dir:?}"/*
 interactive_data=$(python3 "$interactive_driver" \
   "$(command -v bash)" \
   "$SLEY_REPO_ROOT" \
@@ -1024,14 +1024,14 @@ _assert_eq "ready interactive: driver isolates the child session" \
   "yes" "$(_result_value owned_session_isolated "$interactive_data")"
 _assert_eq "ready interactive: foreground group belongs to the child session" \
   "yes" "$(_result_value foreground_group_owned "$interactive_data")"
-rm -f "$ready_tmp"/sley-ready-* 2>/dev/null || true
+rm -f "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
 
 echo "=== sley: interactive Ctrl-C cleanup ==="
 
 printf 'staged content\n' >"$repo/tracked.txt"
 git -C "$repo" add tracked.txt
 printf 'unstaged content\n' >"$repo/tracked.txt"
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
 interactive_cancel_result=$(_tmpdir)/interactive-cancel.result
 interactive_cancel_data=$(python3 "$interactive_driver" \
   "$(command -v bash)" \
@@ -1067,7 +1067,7 @@ _assert_eq "ready interactive Ctrl-C: removes ready artifacts" \
   "0" "$(_result_value artifact_count "$interactive_cancel_data")"
 _assert_eq "ready interactive Ctrl-C: emits no job-status notification" \
   "no" "$(_result_value job_notice "$interactive_cancel_data")"
-rm -f "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+rm -f "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
 
 failure_output=$(_tmpdir)/failure.out
 failure_result=$(_tmpdir)/failure.result
@@ -3152,7 +3152,7 @@ PYTHON
 echo "=== sley: ready cancellation cleanup ==="
 
 for cancel_signal in INT TERM HUP; do
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
   cancel_output=$(_tmpdir)/"$cancel_signal.out"
   cancel_result=$(_tmpdir)/"$cancel_signal.result"
   cancel_trap_log=$(_tmpdir)/"$cancel_signal.traps"
@@ -3203,7 +3203,7 @@ done
 echo "=== sley: TERM-spawned replacement-chain cleanup ==="
 
 for replacement_signal in INT TERM HUP; do
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
   replacement_output=$(_tmpdir)/"replacement-$replacement_signal.out"
   replacement_result=$(_tmpdir)/"replacement-$replacement_signal.result"
   replacement_trap_log=$(_tmpdir)/"replacement-$replacement_signal.traps"
@@ -3261,7 +3261,7 @@ done
 
 echo "=== sley: cancellation without process identity ==="
 
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
 no_identity_output=$(_tmpdir)/no-identity-TERM.out
 no_identity_result=$(_tmpdir)/no-identity-TERM.result
 no_identity_trap_log=$(_tmpdir)/no-identity-TERM.traps
@@ -3295,7 +3295,7 @@ _assert_eq "ready identity unavailable: leaves no temporary artifacts" \
 
 echo "=== sley: phase process-group setup failure ==="
 
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
 no_group_output=$(_tmpdir)/no-group.out
 no_group_result=$(_tmpdir)/no-group.result
 no_group_trap_log=$(_tmpdir)/no-group.traps
@@ -3328,7 +3328,7 @@ echo "=== sley: formatter process-group setup failure ==="
 printf 'staged supervision test\n' >"$repo/tracked.txt"
 git -C "$repo" add tracked.txt
 printf 'unstaged supervision test\n' >"$repo/tracked.txt"
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
 format_group_output=$(_tmpdir)/format-group.out
 format_group_result=$(_tmpdir)/format-group.result
 format_group_trap_log=$(_tmpdir)/format-group.traps
@@ -3360,7 +3360,7 @@ _assert_eq "ready formatter group unavailable: removes backup artifact" \
 
 echo "=== sley: cancellation after process identity becomes unavailable ==="
 
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
 lost_identity_output=$(_tmpdir)/lost-identity-TERM.out
 lost_identity_result=$(_tmpdir)/lost-identity-TERM.result
 lost_identity_trap_log=$(_tmpdir)/lost-identity-TERM.traps
@@ -3396,7 +3396,7 @@ echo "=== sley: nested formatter cancellation cleanup ==="
 printf 'staged content\n' >"$repo/tracked.txt"
 git -C "$repo" add tracked.txt
 printf 'unstaged content\n' >"$repo/tracked.txt"
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
 format_output=$(_tmpdir)/format-TERM.out
 format_result=$(_tmpdir)/format-TERM.result
 format_trap_log=$(_tmpdir)/format-TERM.traps
@@ -3441,7 +3441,7 @@ _assert_eq "ready formatter TERM: preserves caller shell options" \
 
 echo "=== sley: cancellation blocks a delayed formatter fork ==="
 
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
 delayed_format_output=$(_tmpdir)/delayed-format-TERM.out
 delayed_format_result=$(_tmpdir)/delayed-format-TERM.result
 delayed_format_trap_log=$(_tmpdir)/delayed-format-TERM.traps
@@ -3476,7 +3476,7 @@ _assert_eq "ready delayed formatter: cancelled hook runner does not resume hook 
 echo "=== sley: descendant cancellation cleanup ==="
 
 for descendant_signal in INT TERM; do
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
   descendant_output=$(_tmpdir)/"descendant-$descendant_signal.out"
   descendant_result=$(_tmpdir)/"descendant-$descendant_signal.result"
   descendant_trap_log=$(_tmpdir)/"descendant-$descendant_signal.traps"
@@ -3523,7 +3523,7 @@ done
 
 echo "=== sley: cooperative phase TERM cleanup ==="
 
-rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
 term_cleanup_output=$(_tmpdir)/term-cleanup.out
 term_cleanup_result=$(_tmpdir)/term-cleanup.result
 term_cleanup_trap_log=$(_tmpdir)/term-cleanup.traps
@@ -3618,7 +3618,7 @@ _wchan_reports_wait() {
 if _wchan_reports_wait; then
   echo "=== sley: phase guardian honors TERM received during its launch gate ==="
 
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* 2>/dev/null || true
   gate_term_output=$(_tmpdir)/guardian-term.out
   gate_term_result=$(_tmpdir)/guardian-term.result
   gate_term_trap_log=$(_tmpdir)/guardian-term.traps
@@ -3643,7 +3643,7 @@ if _wchan_reports_wait; then
   echo "=== sley: formatter guardian honors TERM received during its launch gate ==="
 
   _stage_partial_tracked_file
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
   format_gate_output=$(_tmpdir)/format-guardian-term.out
   format_gate_result=$(_tmpdir)/format-guardian-term.result
   format_gate_trap_log=$(_tmpdir)/format-guardian-term.traps
@@ -3669,7 +3669,7 @@ if _wchan_reports_wait; then
     echo "=== sley: $launch_fail_label launch failure reaps its guardian under TERM ==="
 
     _stage_partial_tracked_file
-    rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+    rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
     launch_fail_output=$(_tmpdir)/"$launch_fail_mode.out"
     launch_fail_result=$(_tmpdir)/"$launch_fail_mode.result"
     launch_fail_trap_log=$(_tmpdir)/"$launch_fail_mode.traps"
@@ -3698,7 +3698,7 @@ if _wchan_reports_wait; then
   echo "=== sley: signal during error-path cleanup still restores the --fix backup ==="
 
   _stage_partial_tracked_file
-  rm -f "$sync_dir"/* "$ready_tmp"/sley-ready-* "$ready_tmp"/sley-fix-bak.* 2>/dev/null || true
+  rm -f "${sync_dir:?}"/* "${ready_tmp:?}"/sley-ready-* "${ready_tmp:?}"/sley-fix-bak.* 2>/dev/null || true
   cleanup_signal_output=$(_tmpdir)/format-cleanup-signal.out
   cleanup_signal_result=$(_tmpdir)/format-cleanup-signal.result
   cleanup_signal_trap_log=$(_tmpdir)/format-cleanup-signal.traps
