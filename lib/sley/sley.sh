@@ -571,10 +571,11 @@ _sley_git_staged_selected_files() {
   # Without `-z`, a staged secret in a file with a `\n` in its name would
   # split into bogus entries that the downstream `_in_files` membership test
   # silently skips, letting the secret slip past `sley secrets --commit`.
-  # Without `--no-renames`, so would one in a file the commit renames.
+  # Without `--no-renames`, so would one in a file the commit renames, and
+  # without T, one in a file that replaces a symlink.
   staged=$(
     set -o pipefail
-    git diff -z --cached --no-renames --name-only --diff-filter=ACM 2>/dev/null | _repo_emit_safe_paths
+    git diff -z --cached --no-renames --name-only --diff-filter=ACMT 2>/dev/null | _repo_emit_safe_paths
   ) || staged=""
   declare -A _in_files
   while IFS= read -r f; do
@@ -1030,6 +1031,15 @@ _sley_secrets_extra_config_list() {
   done < <(_sley_hook_secrets_extra_configs 2>/dev/null || true)
 }
 
+# Print the staged diff of the given files without the lines it removes. Those
+# are not in the commit's files any more, and scanning them would refuse the
+# very commit that takes a secret out. Context lines stay in. Only Git's own
+# plain format marks removed lines this way, so no external diff and no color.
+_sley_staged_scan_text() (
+  set -o pipefail
+  git diff --cached --no-ext-diff --no-color -- "$@" | LC_ALL=C sed '/^-/d'
+)
+
 # One independent gitleaks pass over an extra config, applied to the same inputs
 # as the base scan: the staged diff (git) plus each worktree file. `--verbose`
 # keeps failures actionable — with `--redact` the value stays hidden but the
@@ -1049,7 +1059,7 @@ _sley_secrets_scan_extra_config() {
     if out=$(
       (
         set -o pipefail
-        git diff --cached -- "${_SLEY_ARRAY[@]}" | gitleaks stdin "${args[@]}"
+        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" | gitleaks stdin "${args[@]}"
       ) 2>&1
     ); then
       scan_rc=0
@@ -1862,7 +1872,7 @@ _sley_secrets_run() {
     # Scan staged blobs from the index, not the worktree. The staged version
     # is what would actually commit, so this catches secrets even when the
     # worktree copy was later edited or deleted. Index-staged DELETES are not
-    # scanned — `--diff-filter=ACM` excludes them upstream of this code path,
+    # scanned — `--diff-filter=ACMT` excludes them upstream of this code path,
     # and there is no staged blob to read for a deletion.
     # `pipefail` is forced inside a subshell so a `git diff` failure cannot be
     # masked by a clean gitleaks run; the outer rc still captures the result.
@@ -1874,7 +1884,7 @@ _sley_secrets_run() {
     if out=$(
       (
         set -o pipefail
-        git diff --cached -- "${_SLEY_ARRAY[@]}" |
+        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" |
           gitleaks stdin "${gitleaks_args[@]}"
       ) 2>&1
     ); then
