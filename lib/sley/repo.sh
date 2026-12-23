@@ -383,7 +383,8 @@ _repo_git_changed_names() {
   local scope="$1" include_untracked="$2" rc=0
   # Staged callers operate on existing-file content. The secrets scanner in
   # particular depends on the ACM filter so it never tries to read a deleted
-  # blob from the index.
+  # blob from the index. `--no-renames` lists a renamed file as added: Git
+  # reports it as R otherwise, and a rename can carry edits.
   local staged_filter="ACM"
 
   case "$scope" in
@@ -395,7 +396,7 @@ _repo_git_changed_names() {
       # not masked by the safe-paths filter.
       (
         set -o pipefail
-        git diff -z --cached --name-only --diff-filter="$staged_filter" 2>/dev/null | _repo_emit_safe_paths
+        git diff -z --cached --no-renames --name-only --diff-filter="$staged_filter" 2>/dev/null | _repo_emit_safe_paths
       ) || return 2
       ;;
     changed)

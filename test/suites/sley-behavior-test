@@ -2259,6 +2259,17 @@ _assert_exit "secrets: default changed scope scans staged diff" 0 "$__SLEY_RC"
 _assert_contains "secrets: staged part uses stdin scan" "stdin --redact --no-banner" "$(cat "$MOCK_LOG")"
 _assert_contains "secrets: staged blob bytes reach gitleaks stdin" "SECRET_IN_INDEX" "$(cat "$MOCK_LOG")"
 
+# Git reports a renamed file as neither added nor modified.
+printf '%s\n' one two three four five six seven eight >"$repo/before rename.txt"
+(cd "$repo" && git add . && git commit -q -m "seed rename" && git mv "before rename.txt" after.txt)
+printf 'SECRET_IN_RENAMED\n' >>"$repo/after.txt"
+(cd "$repo" && git add after.txt)
+_assert_eq "secrets: the fixture is a rename to Git" "R" "$(cd "$repo" && git diff --cached --name-status | cut -c1)"
+: >"$MOCK_LOG"
+PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_exit "secrets: a renamed file scans" 0 "$__SLEY_RC"
+_assert_contains "secrets: an edit in a renamed file is scanned" "SECRET_IN_RENAMED" "$(cat "$MOCK_LOG")"
+
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 export MOCK_LOG="$repo/gitleaks.log"

@@ -571,9 +571,10 @@ _sley_git_staged_selected_files() {
   # Without `-z`, a staged secret in a file with a `\n` in its name would
   # split into bogus entries that the downstream `_in_files` membership test
   # silently skips, letting the secret slip past `sley secrets --commit`.
+  # Without `--no-renames`, so would one in a file the commit renames.
   staged=$(
     set -o pipefail
-    git diff -z --cached --name-only --diff-filter=ACM 2>/dev/null | _repo_emit_safe_paths
+    git diff -z --cached --no-renames --name-only --diff-filter=ACM 2>/dev/null | _repo_emit_safe_paths
   ) || staged=""
   declare -A _in_files
   while IFS= read -r f; do
