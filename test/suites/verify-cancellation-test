@@ -71,9 +71,14 @@ for args in (["init", "-q", "--template="], ["add", "."], [
     subprocess.run(["git", *args], cwd=repo, check=True)
 (repo / "src/input.txt").write_text("changed\n")
 
+# These limits only tell a hang from progress. A cancellation lists every
+# process on the host several times, so a busy machine can need seconds.
+START_LIMIT = 30
+CANCEL_LIMIT = 30
+
 
 def until(predicate, description):
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + START_LIMIT
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -94,6 +99,19 @@ def kill_group(group):
         os.killpg(group, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def session_groups(session):
+    """List the process groups of a session, for a cleanup before `pids` exists."""
+    groups = {session}
+    listing = subprocess.run(["/bin/ps", "-A", "-o", "pid="], capture_output=True, text=True)
+    for pid in map(int, listing.stdout.split()):
+        try:
+            if os.getsid(pid) == session:
+                groups.add(os.getpgid(pid))
+        except (ProcessLookupError, PermissionError):
+            pass
+    return groups
 
 
 def check(label, argv, signum, *, path=None):
@@ -127,7 +145,7 @@ def check(label, argv, signum, *, path=None):
         group = os.getpgid(pids[0])
         assert list(cache.rglob("owner.meta")), f"{label} did not acquire a cache lock"
         proc.send_signal(signum)
-        stdout, stderr = proc.communicate(timeout=5)
+        stdout, stderr = proc.communicate(timeout=CANCEL_LIMIT)
         assert proc.returncode == 128 + signum, (label, proc.returncode, stdout, stderr)
         until(lambda: not any(map(exists, pids)), f"{label} reaping")
         assert not list(cache.rglob("*.lock")), (label, "held cache lock")
@@ -141,7 +159,7 @@ def check(label, argv, signum, *, path=None):
             assert not (root / "caller-trap").exists()
     finally:
         if proc.poll() is None or any(map(exists, pids)):
-            for owned_group in {proc.pid, group} - {None}:
+            for owned_group in session_groups(proc.pid) | ({group} - {None}):
                 kill_group(owned_group)
             proc.wait(timeout=3)
         proc.stdout.close()
@@ -225,7 +243,7 @@ result = subprocess.run(
     cwd=repo,
     env={**os.environ, "XDG_CONFIG_HOME": str(formatter_config),
          "SLEY_VERIFY_FORMATTER_DONE": str(formatter_done)},
-    capture_output=True, text=True, timeout=8,
+    capture_output=True, text=True, timeout=START_LIMIT,
 )
 assert result.returncode == 0 and formatter_done.is_file(), (result.returncode, result.stderr)
 PY
