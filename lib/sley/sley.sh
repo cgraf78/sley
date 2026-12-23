@@ -1029,6 +1029,15 @@ _sley_secrets_extra_config_list() {
   done < <(_sley_hook_secrets_extra_configs 2>/dev/null || true)
 }
 
+# Print the staged diff of the given files without the lines it removes. Those
+# are not in the commit's files any more, and scanning them would refuse the
+# very commit that takes a secret out. Context lines stay in. Only Git's own
+# plain format marks removed lines this way, so no external diff and no color.
+_sley_staged_scan_text() (
+  set -o pipefail
+  git diff --cached --no-ext-diff --no-color -- "$@" | LC_ALL=C sed '/^-/d'
+)
+
 # One independent gitleaks pass over an extra config, applied to the same inputs
 # as the base scan: the staged diff (git) plus each worktree file. `--verbose`
 # keeps failures actionable — with `--redact` the value stays hidden but the
@@ -1048,7 +1057,7 @@ _sley_secrets_scan_extra_config() {
     if out=$(
       (
         set -o pipefail
-        git diff --cached -- "${_SLEY_ARRAY[@]}" | gitleaks stdin "${args[@]}"
+        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" | gitleaks stdin "${args[@]}"
       ) 2>&1
     ); then
       scan_rc=0
@@ -1873,7 +1882,7 @@ _sley_secrets_run() {
     if out=$(
       (
         set -o pipefail
-        git diff --cached -- "${_SLEY_ARRAY[@]}" |
+        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" |
           gitleaks stdin "${gitleaks_args[@]}"
       ) 2>&1
     ); then
