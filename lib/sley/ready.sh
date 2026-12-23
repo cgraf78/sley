@@ -200,7 +200,7 @@ _sley_ready_process_has_exited() {
     stat_fields=${stat_line##*) }
     state=${stat_fields%% *}
   else
-    state=$(_sley_ready_ps -p "$process_pid" -o stat= 2>/dev/null) || {
+    state=$(_sley_ready_ps_field "$process_pid" stat= 2>/dev/null) || {
       kill -0 "$process_pid" 2>/dev/null && return 1
       return 0
     }
@@ -479,6 +479,15 @@ _sley_ready_ps() {
   "$ps_command" "$@"
 }
 
+_sley_ready_ps_field() {
+  # Callers look in procfs first. Where it exists, a process without an entry
+  # there has exited, and ps would only confirm that, slowly: each call can
+  # take a tenth of a second on a large host, and a cancellation asks about
+  # its exited children many times.
+  [[ ! -r /proc/self/stat ]] || return 1
+  _sley_ready_ps -p "$1" -o "$2"
+}
+
 _sley_ready_process_tree() {
   local status current_identity expected_identity="${2:-}"
   if [[ -r /proc/self/stat ]]; then
@@ -700,7 +709,7 @@ _sley_ready_process_identity() {
   if [[ -n "$fallback_started" ]]; then
     started=$fallback_started
   else
-    current=$(_sley_ready_ps -p "$process_pid" -o lstart= 2>/dev/null) || return 1
+    current=$(_sley_ready_ps_field "$process_pid" lstart= 2>/dev/null) || return 1
     read -r day_name month day process_time year <<<"$current"
     started="$day_name $month $day $process_time $year"
   fi
@@ -718,7 +727,7 @@ _sley_ready_process_group() {
     printf '%s\n' "$_sley_ready_proc_group"
     return 0
   fi
-  process_group=$(_sley_ready_ps -p "$process_pid" -o pgid= 2>/dev/null) || return 1
+  process_group=$(_sley_ready_ps_field "$process_pid" pgid= 2>/dev/null) || return 1
   process_group=${process_group//[[:space:]]/}
   [[ -n "$process_group" && "$process_group" != *[!0-9]* ]] || return 1
   printf '%s\n' "$process_group"
@@ -1022,7 +1031,7 @@ _sley_ready_process_is_stopped() {
     stat_fields=${stat_line##*) }
     state=${stat_fields%% *}
   else
-    state=$(_sley_ready_ps -p "$process_pid" -o stat= 2>/dev/null) || return 1
+    state=$(_sley_ready_ps_field "$process_pid" stat= 2>/dev/null) || return 1
     state=${state#"${state%%[![:space:]]*}"}
   fi
   [[ "$state" == [Tt]* ]]

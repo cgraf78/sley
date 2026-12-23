@@ -3720,4 +3720,35 @@ else
   echo "  SKIP: launch-gate and cleanup signal races (require procfs wait channels)"
 fi
 
+# Where procfs exists, a missing entry already says that a process exited.
+# Cancellation asks this many times, and one ps call can take a tenth of a
+# second, so the lookups must not start ps for it.
+if [[ -r /proc/self/stat ]]; then
+  exited_ps_log=$(_tmpdir)/ps.log
+  : >"$exited_ps_log"
+  exited_data=$(
+    # shellcheck source=lib/sley/sley.sh disable=SC1091
+    source "$SLEY_REPO_ROOT/lib/sley/sley.sh"
+    _sley_ensure_ready
+    # The callers discard ps errors, so record a call in a file.
+    # shellcheck disable=SC2329 # The process lookups invoke this mock.
+    _sley_ready_ps() {
+      printf '%s\n' "$*" >>"$exited_ps_log"
+      return 1
+    }
+    sleep 0 &
+    exited_pid=$!
+    wait "$exited_pid"
+    _sley_ready_process_identity "$exited_pid" && echo "identity found"
+    _sley_ready_process_group "$exited_pid" && echo "group found"
+    _sley_ready_process_has_exited "$exited_pid" || echo "reported as running"
+    _sley_ready_process_has_exited "$BASHPID" && echo "live process reported as exited"
+    echo checked
+  )
+  _assert_eq "ready process lookup: an exited process is recognized" checked "$exited_data"
+  _assert_eq "ready process lookup: an exited process needs no ps" "" "$(cat "$exited_ps_log")"
+else
+  echo "  SKIP: exited process lookup (requires procfs)"
+fi
+
 _test_summary
