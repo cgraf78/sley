@@ -2259,6 +2259,23 @@ _assert_exit "secrets: default changed scope scans staged diff" 0 "$__SLEY_RC"
 _assert_contains "secrets: staged part uses stdin scan" "stdin --redact --no-banner" "$(cat "$MOCK_LOG")"
 _assert_contains "secrets: staged blob bytes reach gitleaks stdin" "SECRET_IN_INDEX" "$(cat "$MOCK_LOG")"
 
+# A commit that takes a secret out must not be refused for it.
+printf 'keep\nREMOVED_SECRET\n-- REMOVED_SECRET\n' >"$repo/removal.txt"
+(cd "$repo" && git add removal.txt && git commit -q -m "seed removal" -- removal.txt)
+printf 'keep\nADDED_LINE\n-- ADDED_DASHES\n' >"$repo/removal.txt"
+(cd "$repo" && git add removal.txt)
+: >"$MOCK_LOG"
+PATH="$mockbin:$PATH" _run_sley "$repo" secrets
+_assert_exit "secrets: a staged removal scans clean" 0 "$__SLEY_RC"
+_assert_not_contains "secrets: removed lines are not scanned" "REMOVED_SECRET" "$(cat "$MOCK_LOG")"
+_assert_contains "secrets: added lines are scanned" "+ADDED_LINE" "$(cat "$MOCK_LOG")"
+_assert_contains "secrets: an added line that starts with dashes is scanned" "+-- ADDED_DASHES" "$(cat "$MOCK_LOG")"
+_assert_contains "secrets: context lines are scanned" $'\n keep' "$(cat "$MOCK_LOG")"
+_assert_eq "secrets: a failing git diff is not a clean scan" failed "$(
+  source "$SLEY_REPO_ROOT/lib/sley/sley.sh"
+  cd / && GIT_DIR=/nonexistent _sley_staged_scan_text removal.txt >/dev/null 2>&1 && echo clean || echo failed
+)"
+
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 export MOCK_LOG="$repo/gitleaks.log"
