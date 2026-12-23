@@ -2271,6 +2271,21 @@ _assert_not_contains "secrets: removed lines are not scanned" "REMOVED_SECRET" "
 _assert_contains "secrets: added lines are scanned" "+ADDED_LINE" "$(cat "$MOCK_LOG")"
 _assert_contains "secrets: an added line that starts with dashes is scanned" "+-- ADDED_DASHES" "$(cat "$MOCK_LOG")"
 _assert_contains "secrets: context lines are scanned" $'\n keep' "$(cat "$MOCK_LOG")"
+# The user's diff settings must not change what the prefixes mean.
+cat >"$mockbin/ext-diff" <<'MOCK'
+#!/bin/sh
+cat "$5"
+MOCK
+chmod +x "$mockbin/ext-diff"
+printf -- '- LISTED_SECRET\n' >"$repo/removal.txt"
+(cd "$repo" && git add removal.txt)
+for removal_config in "diff.external=$mockbin/ext-diff" color.ui=always; do
+  : >"$MOCK_LOG"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="${removal_config%%=*}" GIT_CONFIG_VALUE_0="${removal_config#*=}" \
+    PATH="$mockbin:$PATH" _run_sley "$repo" secrets
+  _assert_contains "secrets: added lines are scanned with ${removal_config%%=*}" "+- LISTED_SECRET" "$(cat "$MOCK_LOG")"
+  _assert_not_contains "secrets: removed lines are not scanned with ${removal_config%%=*}" "REMOVED_SECRET" "$(cat "$MOCK_LOG")"
+done
 _assert_eq "secrets: a failing git diff is not a clean scan" failed "$(
   source "$SLEY_REPO_ROOT/lib/sley/sley.sh"
   cd / && GIT_DIR=/nonexistent _sley_staged_scan_text removal.txt >/dev/null 2>&1 && echo clean || echo failed

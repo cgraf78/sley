@@ -1031,10 +1031,11 @@ _sley_secrets_extra_config_list() {
 
 # Print the staged diff of the given files without the lines it removes. Those
 # are not in the commit's files any more, and scanning them would refuse the
-# very commit that takes a secret out. Context lines stay in.
+# very commit that takes a secret out. Context lines stay in. Only Git's own
+# plain format marks removed lines this way, so no external diff and no color.
 _sley_staged_scan_text() (
   set -o pipefail
-  git diff --cached -- "$@" | LC_ALL=C sed '/^-/d'
+  git diff --cached --no-ext-diff --no-color -- "$@" | LC_ALL=C sed '/^-/d'
 )
 
 # One independent gitleaks pass over an extra config, applied to the same inputs
