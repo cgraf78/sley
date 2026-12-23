@@ -950,7 +950,7 @@ if [[ "${1:-}" == "hash-object" && -n "${SLEY_PERF_HASH_OBJECT_COUNT_FILE:-}" ]]
   count=$(<"$SLEY_PERF_HASH_OBJECT_COUNT_FILE")
   printf '%s\n' "$((count + 1))" >"$SLEY_PERF_HASH_OBJECT_COUNT_FILE"
 fi
-if [[ "$*" == "diff -z --cached --name-only --diff-filter=ACM" &&
+if [[ "$*" == "diff -z --cached --no-renames --name-only --diff-filter=ACMT" &&
   -n "${SLEY_PERF_STAGED_NAME_COUNT_FILE:-}" ]]; then
   count=$(<"$SLEY_PERF_STAGED_NAME_COUNT_FILE")
   printf '%s\n' "$((count + 1))" >"$SLEY_PERF_STAGED_NAME_COUNT_FILE"
