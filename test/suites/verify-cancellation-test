@@ -101,6 +101,19 @@ def kill_group(group):
         pass
 
 
+def session_groups(session):
+    """List the process groups of a session, for a cleanup before `pids` exists."""
+    groups = {session}
+    listing = subprocess.run(["/bin/ps", "-A", "-o", "pid="], capture_output=True, text=True)
+    for pid in map(int, listing.stdout.split()):
+        try:
+            if os.getsid(pid) == session:
+                groups.add(os.getpgid(pid))
+        except (ProcessLookupError, PermissionError):
+            pass
+    return groups
+
+
 def check(label, argv, signum, *, path=None):
     root = fixture / label
     root.mkdir()
@@ -146,7 +159,7 @@ def check(label, argv, signum, *, path=None):
             assert not (root / "caller-trap").exists()
     finally:
         if proc.poll() is None or any(map(exists, pids)):
-            for owned_group in {proc.pid, group} - {None}:
+            for owned_group in session_groups(proc.pid) | ({group} - {None}):
                 kill_group(owned_group)
             proc.wait(timeout=3)
         proc.stdout.close()
