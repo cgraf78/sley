@@ -9,7 +9,7 @@ SLEY_REPO_ROOT="$(cd -- "$SLEY_TEST_DIR/.." && pwd -P)"
 export SLEY_REPO_ROOT
 
 # shellcheck disable=SC1091 # Resolved from the suite's runtime location.
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 
 _new_ready_repo() {
   local repo

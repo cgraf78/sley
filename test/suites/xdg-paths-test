@@ -12,7 +12,7 @@ SLEY="$SLEY_REPO_ROOT/bin/sley"
 CACHE_HELPER="$SLEY_REPO_ROOT/lib/sley/verify-cache.py"
 
 # shellcheck source=../helpers.sh
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 # shellcheck source=../../lib/sley/sley.sh
 . "$SLEY_REPO_ROOT/lib/sley/sley.sh"
 
