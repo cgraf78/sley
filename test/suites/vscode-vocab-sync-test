@@ -28,7 +28,7 @@ SLEY_REPO_ROOT="$(cd -- "$SLEY_TEST_DIR/.." && pwd -P)"
 extension_path="$SLEY_REPO_ROOT/share/sley/vscode/sley-tools-0.0.1"
 
 # shellcheck source=../helpers.sh
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 
 echo "=== sley: VS Code vocab sync ==="
 

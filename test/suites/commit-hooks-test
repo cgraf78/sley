@@ -8,7 +8,7 @@ SLEY_TEST_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -
 SLEY_REPO_ROOT="$(cd -- "$SLEY_TEST_DIR/.." && pwd -P)"
 
 # shellcheck source=../helpers.sh
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 
 git_hooks="$SLEY_REPO_ROOT/share/sley/hooks/git"
 git_message_hook="$git_hooks/commit-msg"

@@ -10,7 +10,7 @@ SLEY="$SLEY_REPO_ROOT/bin/sley"
 EXAMPLES="$SLEY_REPO_ROOT/examples"
 
 # shellcheck source=../helpers.sh
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 
 echo "=== sley copyable examples ==="
 

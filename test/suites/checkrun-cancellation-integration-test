@@ -7,7 +7,7 @@ test_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 root="${test_dir%/test}"
 
 # shellcheck source=../helpers.sh
-source "$test_dir/helpers.sh"
+source "$test_dir/helpers.sh" || exit 1
 
 fixture=$(_tmpdir)
 run_fixture() {

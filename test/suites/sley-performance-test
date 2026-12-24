@@ -8,7 +8,7 @@ SLEY_REPO_ROOT="$(cd -- "$SLEY_TEST_DIR/.." && pwd -P)"
 SLEY="$SLEY_REPO_ROOT/bin/sley"
 
 # shellcheck source=../helpers.sh
-. "$SLEY_TEST_DIR/helpers.sh"
+. "$SLEY_TEST_DIR/helpers.sh" || exit 1
 
 # The lint-ignore workload sets its own input file below.
 unset SLEY_PERF_STDIN_FILE

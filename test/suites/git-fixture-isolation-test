@@ -5,7 +5,7 @@ set -euo pipefail
 
 test_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 # shellcheck source=test/helpers.sh
-. "$test_dir/helpers.sh"
+. "$test_dir/helpers.sh" || exit 1
 
 _mock_home
 export GIT_CONFIG_NOSYSTEM=1
@@ -24,7 +24,16 @@ _assert_contains "isolation: explains how to select a usable TMPDIR" \
   'TMPDIR must not contain a colon' "$fixture_output"
 export GIT_ALLOW_PROTOCOL=file
 
-outside=$(_tmpdir)
+# Without the helper, a suite would go on with no protection at all.
+unguarded=""
+for suite in "$test_dir"/suites/*-test; do
+  loads=$(grep -m 1 -E '^(\.|source) .*helpers\.sh"' "$suite") || continue
+  [[ $loads == *' || exit 1' ]] || unguarded+=" ${suite##*/}"
+done
+_assert_eq "isolation: every suite stops when its helper does not load" "" "$unguarded"
+
+outside=$(_tmpdir) || exit 1
+: "${outside:?}"
 git -C "$outside" init --quiet --initial-branch=main --template=''
 git -C "$outside" -c user.name=Fixture -c user.email=fixture@example.invalid \
   -c commit.gpgsign=false -c core.hooksPath=/dev/null commit --quiet --allow-empty -m sentinel
