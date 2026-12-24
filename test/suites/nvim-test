@@ -91,17 +91,22 @@ assert_eq("diagnostic default severity", vim.diagnostic.severity.WARN, diags[2].
 print("sley nvim adapter lua checks passed")
 LUA
 
+# `nvim` can be a launcher that finds its parts through the user's HOME.
+run_nvim() {
+  HOME="$REAL_HOME" nvim --headless --clean -n -u NONE -i NONE "$@"
+}
+
 run_adapter() {
   # A clean Neovim startup still initializes the native logger.
   XDG_STATE_HOME="$nvim_fixture/state" NVIM_LOG_FILE="$nvim_fixture/native.log" \
-    SLEY_REPO_ROOT="$SLEY_REPO_ROOT" nvim --headless --clean -n -u NONE -i NONE -l "$lua_test"
+    SLEY_REPO_ROOT="$SLEY_REPO_ROOT" run_nvim -l "$lua_test"
 }
 
 caller=$(_tmpdir)
 caller_log="$caller/native.log"
 control_rc=0
 XDG_STATE_HOME="$caller/state" NVIM_LOG_FILE="$caller_log" \
-  nvim --headless --clean -n -u NONE -i NONE -c 'qa!' >/dev/null 2>&1 || control_rc=$?
+  run_nvim -c 'qa!' >/dev/null 2>&1 || control_rc=$?
 _assert_exit "nvim adapter: native logging control exits successfully" 0 "$control_rc"
 _assert_file_exists "nvim adapter: native logging control writes the selected file" "$caller_log"
 rm -f -- "$caller_log"

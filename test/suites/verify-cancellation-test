@@ -71,6 +71,15 @@ for args in (["init", "-q", "--template="], ["add", "."], [
     subprocess.run(["git", *args], cwd=repo, check=True)
 (repo / "src/input.txt").write_text("changed\n")
 
+# Sley also runs the `checkrun` on PATH for a Go module. An installed one would
+# start real analyzers, or the tool of a case below without its cache lock.
+mock_bin = fixture / "bin"
+mock_bin.mkdir()
+installed = mock_bin / "checkrun"
+installed.write_text("#!/bin/sh\nexit 0\n")
+installed.chmod(0o700)
+os.environ["PATH"] = str(mock_bin) + os.pathsep + os.environ["PATH"]
+
 # These limits only tell a hang from progress. A cancellation lists every
 # process on the host several times, so a busy machine can need seconds.
 START_LIMIT = 30
@@ -114,7 +123,7 @@ def session_groups(session):
     return groups
 
 
-def check(label, argv, signum, *, path=None):
+def check(label, argv, signum):
     root = fixture / label
     root.mkdir()
     cache = root / "cache"
@@ -122,7 +131,6 @@ def check(label, argv, signum, *, path=None):
     tmp.mkdir()
     env = {
         **os.environ,
-        "PATH": path or os.environ["PATH"],
         "XDG_CONFIG_HOME": str(root / "config"),
         "XDG_CACHE_HOME": str(root / "xdg-cache"),
         "XDG_DATA_HOME": str(root / "data"),
@@ -193,8 +201,6 @@ checkrun_root = os.environ.get("SLEY_TEST_CHECKRUN_ROOT")
 if checkrun_root:
     checkrun = Path(checkrun_root) / "bin/checkrun"
     assert checkrun.is_file(), "the requested Checkrun checkout has no CLI"
-    mock_bin = fixture / "bin"
-    mock_bin.mkdir()
     (mock_bin / "govulncheck").symlink_to(hold)
     (repo / "go.mod").write_text("module example.invalid/cancel\ngo 1.23\n")
     (repo / ".sley/verify.json").write_text(json.dumps({"rules": [{
@@ -205,10 +211,9 @@ if checkrun_root:
             "cache": {"enabled": True},
         }],
     }]}))
-    path = str(mock_bin) + os.pathsep + os.environ["PATH"]
-    check("checkrun-verify", [cli, "verify", "--run-required"], signal.SIGTERM, path=path)
+    check("checkrun-verify", [cli, "verify", "--run-required"], signal.SIGTERM)
     check("checkrun-ready", [cli, "ready", "--exclude", "check", "--exclude", "secrets",
-                             "--exclude", "status"], signal.SIGTERM, path=path)
+                             "--exclude", "status"], signal.SIGTERM)
 
 # A formatter extension has the same group ownership as a readiness phase.
 # Nested verification must stay in that group and restore the caller's trap.

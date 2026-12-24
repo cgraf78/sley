@@ -54,12 +54,14 @@ tool selection, and diagnostic shape. Keep that split; the contract is
 
 ## Test isolation
 
-Suites source `test/helpers.sh`, which exports `REPO_TEST=1` and unsets
-`SLEY_ALLOW_UNAVAILABLE`. Use `_mock_home` (scratch `HOME` and an empty
-`GIT_CONFIG_GLOBAL`), `_mock_bin` fake commands, and temporary repositories,
-never the caller's config or workspace. The test runner and common helper
-clear `BASH_ENV` and `ENV` before starting child processes. This keeps
-caller startup files from rewriting the hook fixtures' minimal `PATH`.
+Suites source `test/helpers.sh`, which exports `REPO_TEST=1`, unsets
+`SLEY_ALLOW_UNAVAILABLE`, sets a scratch `HOME` with an empty
+`GIT_CONFIG_GLOBAL`, and starts the suite in an empty directory where Git finds
+no repository, so an empty fixture path cannot reach the checkout. Use
+`_mock_home` for a fresh `HOME`, `_mock_bin` fake commands, and temporary
+repositories, never the caller's config or workspace. The test runner and
+common helper clear `BASH_ENV` and `ENV` before starting child processes. This
+keeps caller startup files from rewriting the hook fixtures' minimal `PATH`.
 
 ## CI and generated files
 
