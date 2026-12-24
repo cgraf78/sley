@@ -2018,6 +2018,7 @@ _sley_hook() {
         return 2
       }
       _sley_hook_cd_for_absolute_file_arg "$@" || return $?
+      _REPO_PLAIN_GIT_ROOT=1
       sley_hook_init || return $?
       sley_hook_format_file "$@"
       ;;
@@ -2027,6 +2028,7 @@ _sley_hook() {
         return 2
       }
       _sley_hook_cd_for_absolute_file_arg "$@" || return $?
+      _REPO_PLAIN_GIT_ROOT=1
       sley_hook_init || return $?
       _sley_lint_ignore_file_args "$@" || return $?
       if [[ "$_SLEY_LINT_FILE_IGNORED" == "1" ]]; then

@@ -827,7 +827,12 @@ _sley_hook_init() {
   local extension_dir extension has_extensions=0
   local current_format_file_definition current_format_definition
   local current_private_format_file_definition
-  _sley_extension_dir extension_dir || return $?
+  _sley_extension_dir extension_dir || {
+    local rc=$?
+    # Set for the detection below, which does not come now.
+    unset _REPO_PLAIN_GIT_ROOT
+    return "$rc"
+  }
 
   # Native hooks only speak the SLEY_* extension contract. Deprecated
   # compatibility names were intentionally removed so hook policy has a single

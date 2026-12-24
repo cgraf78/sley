@@ -5,9 +5,75 @@
 # hooks and human-facing CLIs. The user-facing command is `sley`; these private
 # helpers keep VCS detection and changed-file enumeration in one place.
 
+# Only this library may turn on the shortcut below: see `_repo_detect`.
+unset _REPO_PLAIN_GIT_ROOT
+
+# _repo_plain_git_root
+#   Print the root of an ordinary Git checkout without starting Git, for the
+#   editor hooks: there, one Git call can take as long as the formatter.
+#   Return 1 where Git could answer differently, so that the caller asks it: a
+#   linked worktree or submodule, a bare repository, settings that move the
+#   worktree or change the repository format, another owner, a search limit.
+#   Two cases are left out, as the hooks need no more than the directory: Git
+#   also fails on a syntax error in its settings, and it does not search beyond
+#   a mount point. The body is a subshell, which keeps `cd` and `nocasematch` to
+#   itself.
+_repo_plain_git_root() (
+  # Git also obeys these when they are empty.
+  [[ -z "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_COMMON_DIR+x}${GIT_OBJECT_DIRECTORY+x}" ]] || return 1
+  cd -P . 2>/dev/null || return 1
+  dir="$PWD"
+  # Bash keeps two leading slashes, Git does not.
+  [[ "$dir" != //* ]] || return 1
+  while [[ ! -e "$dir/.git" ]]; do
+    # Git also stops at a directory that is itself a repository, such as `.git`.
+    [[ -n "$dir" && ! -e "$dir/HEAD" && ! -L "$dir/HEAD" ]] || return 1
+    dir="${dir%/*}"
+  done
+  git_dir="$dir/.git"
+  # The caller would lose a newline at the end of the name.
+  [[ -n "$dir" && "$dir" != *$'\n' ]] || return 1
+  [[ ! -e "$git_dir/commondir" && ! -L "$git_dir/commondir" ]] || return 1
+  [[ -d "$git_dir/objects" && -x "$git_dir/objects" ]] || return 1
+  [[ -d "$git_dir/refs" && -x "$git_dir/refs" ]] || return 1
+  # Git refuses a repository of another user unless a setting allows it.
+  [[ -O "$dir" && -O "$git_dir" ]] || return 1
+  [[ -f "$git_dir/HEAD" && -r "$git_dir/HEAD" && ! -L "$git_dir/HEAD" ]] || return 1
+  IFS= read -r head <"$git_dir/HEAD" || return 1
+  [[ "$head" == "ref: refs/"* || "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ -f "$git_dir/config" && -r "$git_dir/config" ]] || return 1
+  # `read` fails at the end of the file, and succeeds at a NUL before it.
+  ! IFS= read -r -d '' config <"$git_dir/config" || return 1
+  # Take out the two usual lines. Any other mention of these words, even in a
+  # branch name, leaves the answer to Git.
+  config="${config/repositoryformatversion = 0$'\n'/}"
+  config="${config/bare = false$'\n'/}"
+  shopt -s nocasematch
+  case "$config" in
+    *repositoryformatversion* | *bare* | *worktree* | *extensions*) return 1 ;;
+  esac
+  # Git does not search a ceiling directory or what is above it. One above the
+  # root changes nothing, so only a ceiling at or below the root matters.
+  ceilings="${GIT_CEILING_DIRECTORIES:-}:"
+  while [[ -n "$ceilings" ]]; do
+    ceiling="${ceilings%%:*}"
+    ceilings="${ceilings#*:}"
+    [[ "$ceiling" == /* ]] || continue
+    cd -P "$ceiling" 2>/dev/null || continue
+    [[ "$PWD" != //* ]] || return 1
+    case "$PWD/" in
+      "$dir"/*) return 1 ;;
+    esac
+  done
+  printf '%s\n' "$dir"
+)
+
+# _repo_git_root [1]
+#   With 1, an ordinary checkout is found without starting Git.
 _repo_git_root() {
   command -v git >/dev/null 2>&1 || return 1
   local root
+  [[ "${1:-0}" == "1" ]] && _repo_plain_git_root && return 0
   root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
   # Bare Git worktrees are accepted only when the caller made that context
   # explicit. Otherwise a PATH-visible launcher can make a directory look like a
@@ -48,7 +114,8 @@ _repo_has_explicit_git_env() {
 #   _REPO_SCAN_SEEN_SL (1/0). This only ever SKIPS probes that cannot
 #   succeed; a sighting never asserts a repository — the surviving VCS
 #   probe still runs and owns the verdict, so ceilings, corrupt metadata,
-#   and missing binaries keep their exact legacy behavior. Early-outs once
+#   and missing binaries keep their exact legacy behavior. (The editor hooks
+#   answer for an ordinary checkout: `_repo_plain_git_root`.) Early-outs once
 #   both markers are seen. Cost is ~3 stats per ancestor level (no forks).
 _repo_scan_upward_metadata() {
   local dir="$1"
@@ -108,7 +175,13 @@ _repo_consume_launcher_detection() {
   return 0
 }
 
+# _repo_detect
+#   Set _REPO_TYPE and _REPO_ROOT for the current directory. An editor hook sets
+#   _REPO_PLAIN_GIT_ROOT=1 right before the call. It counts for one detection,
+#   so extensions and later commands ask Git as usual.
 _repo_detect() {
+  local plain="${_REPO_PLAIN_GIT_ROOT:-0}"
+  unset _REPO_PLAIN_GIT_ROOT
   _REPO_TYPE="${_REPO_TYPE:-}"
   _REPO_ROOT="${_REPO_ROOT:-}"
 
@@ -122,7 +195,7 @@ _repo_detect() {
   # a "type set, root empty" half-state from a prior run.
   case "$_REPO_TYPE" in
     git)
-      _REPO_ROOT=$(_repo_git_root) || {
+      _REPO_ROOT=$(_repo_git_root "$plain") || {
         _REPO_TYPE=""
         _REPO_ROOT=""
       }
@@ -159,7 +232,7 @@ _repo_detect() {
         _REPO_ROOT=""
         return 0
       elif [[ "$_REPO_SCAN_SEEN_GIT" == "1" && "$_REPO_SCAN_SEEN_SL" == "0" ]]; then
-        _REPO_ROOT=$(_repo_git_root || true)
+        _REPO_ROOT=$(_repo_git_root "$plain" || true)
         if [[ -n "$_REPO_ROOT" ]]; then
           _REPO_TYPE="git"
         else
