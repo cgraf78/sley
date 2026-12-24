@@ -6858,6 +6858,7 @@ _detect_type_root() {
     done
     # shellcheck disable=SC1091 # suite resolves the repo under test.
     source "$SLEY_REPO_ROOT/lib/sley/repo.sh"
+    [[ -z "${DETECT_FOR_HOOK:-}" ]] || _REPO_PLAIN_GIT_ROOT=1
     _repo_detect
     printf '%s|%s' "$_REPO_TYPE" "$_REPO_ROOT"
   )
@@ -7035,6 +7036,115 @@ export MOCK_SL_ROOT=""
 detect_slfile_root=$(cd "$detect_slfile_repo" && git rev-parse --show-toplevel)
 _assert_eq "detect: stray .sl file does not steal git detection" \
   "git|$detect_slfile_root" "$detect_slfile_hit"
+
+# The editor hooks find the root of an ordinary checkout without Git. Every
+# layout must resolve as it does with Git, whose answer is the reference.
+export DETECT_HINT_CALLS="$detect_hint_calls"
+: >"$detect_hint_calls"
+_assert_eq "detect: hooks resolve an ordinary checkout" "git|$detect_git_root" \
+  "$(DETECT_FOR_HOOK=1 _detect_type_root "$detect_repo/a/b" "$detect_hint_mock")"
+_assert_eq "detect: hooks resolve it below a search limit" "git|$detect_git_root" \
+  "$(DETECT_FOR_HOOK=1 _detect_type_root "$detect_repo/a/b" "$detect_hint_mock" \
+    "GIT_CEILING_DIRECTORIES=/nowhere:${detect_git_root%/*}")"
+_assert_eq "detect: hooks start no Git for it" "" "$(cat "$detect_hint_calls")"
+unset DETECT_HINT_CALLS
+
+_assert_detect_like_git() {
+  # $1: name; $2: dir; remaining args as for `_detect_type_root`.
+  local name="$1" dir="$2" with_git
+  shift 2
+  with_git=$(_detect_type_root "$dir" "$detect_mockbin" ${1+"$@"})
+  _assert_eq "detect: hooks and Git agree on $name (${with_git%%|*})" "$with_git" \
+    "$(DETECT_FOR_HOOK=1 _detect_type_root "$dir" "$detect_mockbin" ${1+"$@"})"
+}
+
+# The shortcut counts for one detection, and only this library turns it on.
+: >"$detect_hint_calls"
+export DETECT_HINT_CALLS="$detect_hint_calls"
+_detect_type_root "$detect_repo" "$detect_hint_mock" "_REPO_PLAIN_GIT_ROOT=1" >/dev/null
+_assert_eq "detect: a caller's environment does not turn off Git" \
+  "git rev-parse --show-toplevel" "$(cat "$detect_hint_calls")"
+_assert_eq "detect: the shortcut does not outlive one detection" "unset" "$(
+  cd "$detect_repo" || exit 3
+  # shellcheck disable=SC1091 # suite resolves the repo under test.
+  source "$SLEY_REPO_ROOT/lib/sley/repo.sh"
+  export _REPO_PLAIN_GIT_ROOT=1
+  _repo_detect
+  printf '%s' "${_REPO_PLAIN_GIT_ROOT-unset}"
+)"
+_assert_eq "detect: nor a hook that cannot start" "1 unset" "$(
+  # shellcheck disable=SC1091 # suite resolves the repo under test.
+  source "$SLEY_REPO_ROOT/lib/sley/sley.sh"
+  unset HOME XDG_CONFIG_HOME
+  sley_hook format-file "$detect_repo/file" >/dev/null 2>&1
+  printf '%s %s' "$?" "${_REPO_PLAIN_GIT_ROOT-unset}"
+)"
+unset DETECT_HINT_CALLS
+
+_assert_detect_like_git "a directory without a repository" "$detect_plain"
+_assert_detect_like_git "a linked worktree" "$detect_wt_parent/wt/nested"
+_assert_detect_like_git "an empty .git directory" "$detect_corrupt"
+_assert_detect_like_git "a garbage .git file" "$detect_gitfile"
+_assert_detect_like_git "a repository inside Sapling metadata" "$detect_outer/inner"
+_assert_detect_like_git "the inside of .git" "$detect_repo/.git/hooks"
+_assert_detect_like_git "a preset type" "$detect_repo/a" "_REPO_TYPE=git"
+for detect_limit in "$detect_repo/a/b" "$detect_repo/a" "$detect_repo" "/nowhere:$detect_repo/a" "/" "relative"; do
+  _assert_detect_like_git "the search limit ${detect_limit//"$detect_repo"/REPO}" \
+    "$detect_repo/a/b" "GIT_CEILING_DIRECTORIES=$detect_limit"
+done
+ln -s "$detect_repo/a" "$detect_plain/limit"
+_assert_detect_like_git "a search limit behind a link" \
+  "$detect_repo/a/b" "GIT_CEILING_DIRECTORIES=$detect_plain/limit"
+
+for detect_variable in GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY; do
+  _assert_detect_like_git "an empty $detect_variable" "$detect_repo/a" "$detect_variable="
+done
+_assert_detect_like_git "GIT_COMMON_DIR" "$detect_repo/a" "GIT_COMMON_DIR=/nowhere"
+_assert_detect_like_git "GIT_OBJECT_DIRECTORY" "$detect_repo/a" "GIT_OBJECT_DIRECTORY=/nowhere"
+_assert_detect_like_git "two leading slashes" "/$detect_git_root/a"
+_assert_detect_like_git "a search limit with two leading slashes" \
+  "$detect_repo/a/b" "GIT_CEILING_DIRECTORIES=/$detect_git_root/a"
+detect_newline="$detect_plain/line"$'\n'
+mkdir "$detect_newline"
+git init -q "$detect_newline"
+_assert_detect_like_git "a root that ends in a newline" "$detect_newline"
+
+git init -q --bare "$detect_repo/a/bare.git"
+_assert_detect_like_git "a bare repository inside a checkout" "$detect_repo/a/bare.git/refs"
+rm "$detect_repo/a/bare.git/HEAD"
+ln -s refs/heads/nothing "$detect_repo/a/bare.git/HEAD"
+_assert_detect_like_git "a bare repository with a linked HEAD" "$detect_repo/a/bare.git/refs"
+
+detect_odd() {
+  # Change a fresh repository with the command in $2..., then compare.
+  local name="$1" repo
+  shift
+  repo=$(_new_repo)
+  mkdir -p "${repo:?}/sub"
+  # `cd ""` would stay here and change the repository under test.
+  (cd "${repo:?}" && "$@")
+  _assert_detect_like_git "$name" "$repo/sub"
+  chmod -R u+rwX "$repo/.git"
+}
+detect_odd "a worktree set elsewhere" git config core.worktree "$detect_plain"
+# shellcheck disable=SC2016 # The inner shell expands its parameter.
+detect_odd "a worktree set in capitals" sh -c 'printf "[CORE]\n\tWorkTree = %s\n" "$1" >>.git/config' sh "$detect_plain"
+detect_odd "a checkout marked bare" git config core.bare true
+detect_odd "bare without a value" sh -c 'printf "[core]\n\tbare\n" >>.git/config'
+detect_odd "an unknown repository format" git config core.repositoryformatversion 99
+detect_odd "an unknown extension" sh -c 'git config core.repositoryformatversion 1 && printf "[extensions]\n\tnosuch = 1\n" >>.git/config'
+detect_odd "an extension without its format" sh -c 'printf "[extensions]\n\tobjectformat = sha256\n" >>.git/config'
+detect_odd "a worktree after a NUL" sh -c 'printf "\0\n[core]\n\tworktree = /nowhere\n" >>.git/config'
+detect_odd "a common directory elsewhere" sh -c 'echo /nowhere >.git/commondir'
+detect_odd "objects that cannot be searched" chmod 600 .git/objects
+detect_odd "refs that cannot be searched" chmod 600 .git/refs
+detect_odd "a branch named worktree" git config branch.worktree.description text
+detect_odd "a detached HEAD" sh -c 'printf "%040d\n" 1 >.git/HEAD'
+detect_odd "a garbage HEAD" sh -c 'echo garbage >.git/HEAD'
+detect_odd "a missing HEAD" rm .git/HEAD
+detect_odd "a missing refs directory" sh -c 'mv .git/refs .git/other'
+detect_odd "a missing configuration" rm .git/config
+detect_odd "a linked .git directory" sh -c 'mv .git real && ln -s real .git'
 
 unset MOCK_SL_ROOT
 detect_mockbin=""

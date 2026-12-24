@@ -115,6 +115,9 @@ _sley_apply_bare_repo_fallback() {
 if [[ "${1:-}" == "hook" && $# -ge 3 ]]; then
   case "$2" in
     format-file | lint-file)
+      # An editor waits for these at every save, so do not start Git to find
+      # the root of an ordinary checkout.
+      _REPO_PLAIN_GIT_ROOT=1
       _sley_hook_cd_for_absolute_file_arg "${@:3}" || true
       ;;
   esac
