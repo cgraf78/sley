@@ -34,6 +34,34 @@ printf 'caller worktree\n' >"$outside/untracked"
 outside_head=$(git -C "$outside" rev-parse HEAD)
 outside_status=$(git -C "$outside" status --porcelain)
 
+# A fixture that lost its path means the current directory. Start a suite in a
+# repository, with its temporary files below that repository too, and let it make
+# the usual changes without a path.
+mkdir "$outside/tmp"
+outside_config=$(<"$outside/.git/config")
+lost_path_log=$(
+  cd "$outside" || exit 1
+  # The child shell expands its own positional parameter.
+  # shellcheck disable=SC2016
+  XDG_CONFIG_HOME="$outside" TMPDIR="$outside/tmp" "$BASH" -c '
+    . "$1"
+    repo=""
+    for command in "config core.bare true" "worktree add ../lost" "branch lost"; do
+      (cd "$repo" && git $command) >/dev/null 2>&1 && echo "ran in the current directory: $command"
+      git -C "$repo" $command >/dev/null 2>&1 && echo "ran with an empty -C: $command"
+      (cd "$(_tmpdir)" && git $command) >/dev/null 2>&1 && echo "ran above a fixture: $command"
+      git -C .. $command >/dev/null 2>&1 && echo "ran above the start directory: $command"
+    done
+    [[ $HOME == "$_TEST_TMP_ROOT"/* && -z ${XDG_CONFIG_HOME+x} ]] || echo "kept the settings"
+    echo finished
+  ' bash "$test_dir/helpers.sh" 2>&1
+)
+_assert_eq "isolation: Git finds no repository without a fixture path" "finished" "$lost_path_log"
+_assert_eq "isolation: the caller's repository keeps its settings" "$outside_config" "$(<"$outside/.git/config")"
+_assert_eq "isolation: the caller's repository keeps its branches" "refs/heads/main" \
+  "$(git -C "$outside" for-each-ref --format='%(refname)')"
+rm -r "$outside/tmp"
+
 run_installer_fixture() {
   local description=$1 log
   shift

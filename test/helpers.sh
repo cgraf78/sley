@@ -210,6 +210,22 @@ if [[ -z "$_TEST_TMP_ROOT" || ! -d "$_TEST_TMP_ROOT" ]]; then
 fi
 CLEANUP_DIRS+=("$_TEST_TMP_ROOT")
 
+# An empty fixture path (`cd "$repo"`, `git -C "$repo"`) means the current
+# directory. Were that the checkout, a fixture's `git config` or `git worktree`
+# would change it. So every suite starts in an empty directory that is no
+# repository. Git searches neither the temporary root nor what is above it,
+# where TMPDIR can lie inside a repository. A suite must name the checkout to
+# reach it.
+if ! mkdir "$_TEST_TMP_ROOT/start" || ! cd "$_TEST_TMP_ROOT/start"; then
+  echo "failed to enter the test start directory" >&2
+  exit 1
+fi
+unset OLDPWD
+export GIT_CEILING_DIRECTORIES="$_TEST_TMP_ROOT:${_TEST_TMP_ROOT%/*}"
+
+# Python would keep its bytecode beside the modules in the checkout.
+export PYTHONDONTWRITEBYTECODE=1
+
 _tmpdir() {
   local d
   d=$(mktemp -d "$_TEST_TMP_ROOT/tmp.XXXXXX") || {
@@ -244,8 +260,8 @@ trap _cleanup EXIT
 # Create a mock HOME, saving the original. Sets TEST_HOME, REAL_HOME, HOME.
 _mock_home() {
   # shellcheck disable=SC2034  # REAL_HOME is used by callers
-  REAL_HOME="$HOME"
-  TEST_HOME=$(_tmpdir)
+  REAL_HOME="${REAL_HOME:-$HOME}"
+  TEST_HOME=$(_tmpdir) || exit 1
   export HOME="$TEST_HOME"
   # Isolate tests from the real global git config (e.g. core.fsmonitor
   # would spawn daemons watching temp work-trees and hang).  Use an
@@ -253,6 +269,9 @@ _mock_home() {
   export GIT_CONFIG_GLOBAL="$TEST_HOME/.gitconfig-test"
   touch "$GIT_CONFIG_GLOBAL"
 }
+# No suite may read or write the caller's settings: these would lead past HOME.
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+_mock_home
 
 # Create a temp bin directory for mock commands. Returns the path.
 # IMPORTANT: callers must also run `export PATH="$dir:$PATH"` since
