@@ -54,6 +54,11 @@ tool selection, and diagnostic shape. Keep that split; the contract is
 
 ## Test isolation
 
+The first command of every suite loads `test/clean-env.sh`, which starts the
+suite again with the variables listed there and no others. Add a new test
+switch to that list by its exact name, never a prefix, and never a variable
+that holds or names a credential.
+
 Suites source `test/helpers.sh`, which exports `REPO_TEST=1`, unsets
 `SLEY_ALLOW_UNAVAILABLE`, sets a scratch `HOME` with an empty
 `GIT_CONFIG_GLOBAL`, and starts the suite in an empty directory where Git finds

@@ -1,7 +1,10 @@
 # Test Harness
 
 `test/sley-test` is the local and CI entrypoint. Shared fixture helpers live in
-`test/helpers.sh`, and focused behavior suites live under `test/suites/`.
+`test/helpers.sh`, and focused behavior suites live under `test/suites/`. Every
+suite starts through `test/clean-env.sh` with the variables listed there and no
+others, so that no test sees a credential of whoever runs it. A new switch for a
+test needs its exact name in that list.
 
 Use fake commands and temporary repositories for verification tests so the suite
 does not depend on globally installed tools or the caller's workspace state.

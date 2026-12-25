@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # lint-ignore-test - first-class user lint exclusions across Sley entry points.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -uo pipefail
 export NO_COLOR=1
 
