@@ -21,6 +21,8 @@
 # `checkrun` checkout next to the Sley repo root is used. Ordinary CI has
 # neither and skips, matching checkrun-cancellation-integration-test.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -euo pipefail
 
 SLEY_TEST_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"

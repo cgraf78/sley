@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # commit-hooks-test — generic Git and Sapling commit-gate launchers.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -euo pipefail
 export NO_COLOR=1
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # message-validation-test — SCM-neutral commit-message provider contracts.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -uo pipefail
 export NO_COLOR=1
 

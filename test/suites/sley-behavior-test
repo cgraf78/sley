@@ -5,6 +5,8 @@
 # user-visible CLI contracts before implementation details.
 
 # shellcheck disable=SC1091,SC2030,SC2031 # dynamic sources and subshell git fixtures.
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -o pipefail
 export NO_COLOR=1
 

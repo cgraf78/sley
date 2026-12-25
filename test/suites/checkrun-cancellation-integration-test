@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Opt-in lifecycle coverage for Sley ready -> real Checkrun autolint nesting.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -uo pipefail
 
 test_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"

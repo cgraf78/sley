@@ -124,6 +124,7 @@ if [[ "${SLEY_SKIP_SHELLCHECK:-0}" != 1 ]]; then
     "$root/scripts/checkout-installer.conf" \
     "$root/support/install-checkout.sh" \
     "$test_dir/sley-test" \
+    "$test_dir/clean-env.sh" \
     "$test_dir/helpers.sh" \
     "$test_dir"/suites/*-test
 fi

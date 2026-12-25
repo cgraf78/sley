@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # nvim-test — verify Sley's optional Neovim protocol adapters.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -euo pipefail
 
 SLEY_TEST_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"

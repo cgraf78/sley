@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # examples-test — keep copyable examples aligned with Sley's public contracts.
 
+# shellcheck source=test/clean-env.sh
+. "$(dirname "$0")/../clean-env.sh" || exit 1
 set -uo pipefail
 export NO_COLOR=1
 
