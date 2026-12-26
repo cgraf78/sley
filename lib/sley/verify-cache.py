@@ -315,8 +315,8 @@ def sl_base_identity(
     if policy == "upstream-tip":
         key.update(metadata)
     elif policy == "merge-base":
-        key["public_ancestor"] = public_ancestor
-        key["draft_chain"] = draft_chain
+        key["public_ancestor"] = metadata["public_ancestor"]
+        key["draft_chain"] = metadata["draft_chain"]
     elif policy == "selected-content":
         pass
     else:

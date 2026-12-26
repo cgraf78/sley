@@ -7419,6 +7419,34 @@ _assert_not_contains "cache edge: symlinked receipt is not a hit" '"status":"cac
 _assert_eq "cache edge: symlinked receipt increments count" "2" "$(cat "$cache_edge_repo/tests/count")"
 rm -f "$cache_edge_receipt" "$cache_edge_receipt.real"
 
+echo "=== sley: verify cache base identity in a Sapling checkout ==="
+
+# Sley asks Sapling once and passes the answers on. Each policy must give the
+# same key with them as when the helper asks for itself.
+sapling_base_out=$(
+  SLEY_HELPER="$SLEY_REPO_ROOT/lib/sley/verify-cache.py" python3 - 2>&1 <<'PY'
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("sley_verify_cache", os.environ["SLEY_HELPER"])
+module = importlib.util.module_from_spec(spec)
+sys.modules["sley_verify_cache"] = module
+spec.loader.exec_module(module)
+
+answers = {"last(public() & ::.)": "base", "last(public())": "tip", "sort(draft() & ::., topo)": "d1\nd2\n"}
+module.sl_output = lambda args, root: answers[args[2]]
+given = {"public_ancestor": "base", "public_tip": "tip", "draft_chain": ["d1", "d2"]}
+for policy in ("upstream-tip", "merge-base", "selected-content"):
+    asked = module.sl_base_identity(module.Path("/"), policy)
+    print(policy, asked == module.sl_base_identity(module.Path("/"), policy, given), asked["key"])
+PY
+)
+_assert_eq "verify cache: a Sapling base is the same whoever asks" \
+  "upstream-tip True {'policy': 'upstream-tip', 'public_ancestor': 'base', 'public_tip': 'tip', 'draft_chain': ['d1', 'd2']}
+merge-base True {'policy': 'merge-base', 'public_ancestor': 'base', 'draft_chain': ['d1', 'd2']}
+selected-content True {'policy': 'selected-content'}" "$sapling_base_out"
+
 echo "=== sley: verify cache machine identity without hardlinks ==="
 
 # Android's Python lacks os.link and Android has no /etc/machine-id, so
