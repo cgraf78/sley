@@ -762,6 +762,18 @@ _assert_file_content "message secrets perf: base receives the message" \
 _assert_file_content "message secrets perf: extra policy receives the message" \
   "ordinary message" "$message_state/input.extra"
 
+printf 'staged change\n' >"$repo/staged.txt"
+(cd "$repo" && git add staged.txt)
+rm -f -- "${message_state:?}"/*
+PATH="$message_mock_bin:$PATH" \
+  SLEY_EXTENSION_DIR="$message_extensions" SLEY_SECRETS_JOBS=2 \
+  _run_perf_sley_timed 10 "$repo" secrets --commit
+_assert_exit "staged secrets perf: independent policies overlap" 0 "$__SLEY_RC"
+_assert_contains "staged secrets perf: base receives the staged text" \
+  "+staged change" "$(cat "$message_state/input.base")"
+_assert_eq "staged secrets perf: both policies receive the same text" \
+  "$(cat "$message_state/input.base")" "$(cat "$message_state/input.extra")"
+
 echo "=== sley: verify performance ==="
 
 repo=$(_new_perf_repo)

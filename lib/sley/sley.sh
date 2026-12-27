@@ -1035,33 +1035,25 @@ _sley_secrets_extra_config_list() {
 # are not in the commit's files any more, and scanning them would refuse the
 # very commit that takes a secret out. Context lines stay in. Only Git's own
 # plain format marks removed lines this way, so no external diff and no color.
+# The caller keeps the text in a variable, which cannot hold a NUL byte: Git
+# prints one when it stands so far into a file that Git takes it for text.
 _sley_staged_scan_text() (
   set -o pipefail
-  git diff --cached --no-ext-diff --no-color -- "$@" | LC_ALL=C sed '/^-/d'
+  git diff --cached --no-ext-diff --no-color -- "$@" |
+    LC_ALL=C sed '/^-/d' | LC_ALL=C tr '\000' ' '
 )
 
-# One independent gitleaks pass over an extra config, applied to the same inputs
-# as the base scan: the staged diff (git) plus each worktree file. `--verbose`
-# keeps failures actionable — with `--redact` the value stays hidden but the
-# RuleID is shown, which matters for rules whose whole point is naming what was
-# found. MAX-preserves rc so a later leak (rc=1) cannot mask a scanner error.
+# Scan worktree files once more with an extra config. `--verbose` keeps failures
+# actionable: with `--redact` the value stays hidden but the RuleID is shown,
+# which matters for rules whose whole point is naming what was found.
+# MAX-preserves rc so a later leak (rc=1) cannot mask a scanner error.
 _sley_secrets_scan_extra_config() {
-  local cfg="$1" staged_files="$2"
-  shift 2
-  local -a wfiles=("$@")
-  local -a args=(--redact --no-banner --verbose --config "$cfg")
-  # Declare _SLEY_ARRAY locally per the _sley_to_array contract so the staged
-  # file list does not leak into or clobber the caller's scope.
-  local -a _SLEY_ARRAY=()
-  local rc=0 scan_rc out file
-  if [[ -n "$staged_files" ]]; then
-    _sley_to_array "$staged_files"
-    if out=$(
-      (
-        set -o pipefail
-        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" | gitleaks stdin "${args[@]}"
-      ) 2>&1
-    ); then
+  local cfg="$1" rc=0 scan_rc out file
+  shift
+  for file in "$@"; do
+    [[ -n "$file" ]] || continue
+    if out=$(gitleaks dir --redact --no-banner --verbose --config "$cfg" \
+      -- "$file" </dev/null 2>&1); then
       scan_rc=0
     else
       scan_rc=$?
@@ -1069,33 +1061,48 @@ _sley_secrets_scan_extra_config() {
     fi
     _sley_secrets_note_status "$scan_rc"
     [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-  fi
-  if [[ "${#wfiles[@]}" -gt 0 ]]; then
-    for file in "${wfiles[@]}"; do
-      [[ -n "$file" ]] || continue
-      if out=$(gitleaks dir "${args[@]}" -- "$file" </dev/null 2>&1); then
-        scan_rc=0
-      else
-        scan_rc=$?
-        [[ -n "$out" ]] && printf '%s\n' "$out" >&2
-      fi
-      _sley_secrets_note_status "$scan_rc"
-      [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-    done
-  fi
+  done
   return "$rc"
 }
 
-# Scan a blob of text (via stdin) through one gitleaks invocation. Used by the
-# commit-message path. Surfaces gitleaks output on failure and returns its rc.
+# Print only the rules from the findings that gitleaks writes to stdout.
+# `--redact` blanks just the secret that a finding is about. Another one beside
+# it, or a password that no rule knows, is printed with the rest of the finding.
+# Wait for the end of the input, so that the rules follow what gitleaks logs.
+_sley_secrets_print_rules() {
+  local line rules="" rule_line='^RuleID: +[A-Za-z0-9_.:/-]+$'
+  while IFS= read -r line; do
+    [[ ! "$line" =~ $rule_line ]] || rules+="$line"$'\n'
+  done
+  printf '%s' "$rules"
+}
+
+# Scan a blob of text (via stdin) through one gitleaks invocation. Surfaces
+# gitleaks output on failure and returns its rc. With `--rules-only` as the
+# first argument, that is what gitleaks logs and the names of the rules.
 _sley_gitleaks_scan_text() {
+  local rules_only=0
+  if [[ "$1" == --rules-only ]]; then
+    rules_only=1
+    shift
+  fi
   local text="$1"
   shift
   local out scan_rc=0
-  # gitleaks is last in the pipe, so the command-substitution rc is its rc.
   # Capture via `|| scan_rc=$?` (not `if ...; then`, whose false-no-else branch
-  # resets $? to 0 and would swallow a "leaks found" exit).
-  out=$(printf '%s\n' "$text" | gitleaks stdin "$@" 2>&1) || scan_rc=$?
+  # resets $? to 0 and would swallow a "leaks found" exit). With `pipefail`, a
+  # text that did not reach gitleaks in full cannot pass as clean.
+  if [[ "$rules_only" -eq 1 ]]; then
+    out=$(
+      set -o pipefail
+      { printf '%s\n' "$text" | gitleaks stdin "$@" 2>&3 | _sley_secrets_print_rules; } 3>&1
+    ) || scan_rc=$?
+  else
+    out=$(
+      set -o pipefail
+      printf '%s\n' "$text" | gitleaks stdin "$@" 2>&1
+    ) || scan_rc=$?
+  fi
   [[ "$scan_rc" -ne 0 && -n "$out" ]] && printf '%s\n' "$out" >&2
   return "$scan_rc"
 }
@@ -1151,6 +1158,54 @@ _sley_secrets_message_file() {
   return 0
 }
 
+# Scan one text with the base policy and with each extra config. Every pass
+# names the rule of what it found, because the text has no file name to point
+# to. The base policy looks for secrets, so its pass shows none of the text.
+# Sets `scan_cancelled` in the caller to 1 when a signal ended the scan.
+_sley_secrets_scan_text() {
+  local text="$1" rc=0 scan_rc=0 cfg jobs gitleaks_type
+  shift
+  local -a extra_configs=("$@") base_args scan_items=()
+
+  # A base-only text already performs the minimum one scanner invocation.
+  # Preserve that common path exactly. With additional independent policies,
+  # overlap external gitleaks processes only when the caller allows at least
+  # two jobs; shell functions remain serial because they share caller state.
+  if [[ "${#extra_configs[@]}" -gt 0 ]]; then
+    jobs=${SLEY_SECRETS_JOBS:-$(_sley_secrets_default_jobs)}
+    case "$jobs" in
+      '' | *[!0-9]*) jobs=1 ;;
+    esac
+    [[ "$jobs" -lt 1 ]] && jobs=1
+    gitleaks_type=$(builtin type -t gitleaks 2>/dev/null || true)
+    # Side by side, the passes need a scratch directory. In turn, they do not.
+    if [[ "$jobs" -gt 1 && "$gitleaks_type" == file &&
+      -d "${TMPDIR:-/tmp}" && -w "${TMPDIR:-/tmp}" && -x "${TMPDIR:-/tmp}" ]]; then
+      # Empty is an unambiguous base-policy sentinel because validated extra
+      # config paths are always nonempty. Preserve every later element,
+      # including duplicates, so concurrency never narrows secret coverage.
+      scan_items=("")
+      scan_items+=("${extra_configs[@]}")
+      _sley_secrets_scan_parallel text "$text" "$jobs" \
+        --cancellation-output scan_cancelled "${scan_items[@]}"
+      return $?
+    fi
+  fi
+
+  _sley_gitleaks_args
+  base_args=("${_SLEY_GITLEAKS_ARGS[@]}" --verbose)
+  _sley_gitleaks_scan_text --rules-only "$text" "${base_args[@]}" || scan_rc=$?
+  _sley_secrets_note_status "$scan_rc"
+  [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
+  for cfg in "${extra_configs[@]+"${extra_configs[@]}"}"; do
+    scan_rc=0
+    _sley_gitleaks_scan_text "$text" --redact --no-banner --verbose --config "$cfg" || scan_rc=$?
+    _sley_secrets_note_status "$scan_rc"
+    [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
+  done
+  return "$rc"
+}
+
 # Runs the base config pass plus one pass per extra config over the
 # git-cleaned message text.
 _sley_secrets_message_scan() {
@@ -1172,47 +1227,12 @@ _sley_secrets_message_scan() {
   # concern, not the secrets gate's.
   [[ -n "$cleaned" ]] || return 0
 
-  local rc=0 scan_rc cfg jobs gitleaks_type
-  local -a base_args extra_configs=() scan_items=()
+  local cfg scan_cancelled=0
+  local -a extra_configs=()
   while IFS= read -r cfg; do
     [[ -n "$cfg" ]] && extra_configs+=("$cfg")
   done < <(_sley_secrets_extra_config_list "$extension_dir")
-
-  # A base-only message already performs the minimum one scanner invocation.
-  # Preserve that common path exactly. With additional independent policies,
-  # overlap external gitleaks processes only when the caller allows at least
-  # two jobs; shell functions remain serial because they share caller state.
-  if [[ "${#extra_configs[@]}" -gt 0 ]]; then
-    jobs=${SLEY_SECRETS_JOBS:-$(_sley_secrets_default_jobs)}
-    case "$jobs" in
-      '' | *[!0-9]*) jobs=1 ;;
-    esac
-    [[ "$jobs" -lt 1 ]] && jobs=1
-    gitleaks_type=$(builtin type -t gitleaks 2>/dev/null || true)
-    if [[ "$jobs" -gt 1 && "$gitleaks_type" == file ]]; then
-      # Empty is an unambiguous base-policy sentinel because validated extra
-      # config paths are always nonempty. Preserve every later element,
-      # including duplicates, so concurrency never narrows secret coverage.
-      scan_items=("")
-      scan_items+=("${extra_configs[@]}")
-      _sley_secrets_scan_parallel message "$cleaned" "$jobs" "${scan_items[@]}"
-      return $?
-    fi
-  fi
-
-  _sley_gitleaks_args
-  base_args=("${_SLEY_GITLEAKS_ARGS[@]}" --verbose)
-  _sley_gitleaks_scan_text "$cleaned" "${base_args[@]}" || scan_rc=$?
-  scan_rc=${scan_rc:-0}
-  _sley_secrets_note_status "$scan_rc"
-  [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-  for cfg in "${extra_configs[@]+"${extra_configs[@]}"}"; do
-    scan_rc=0
-    _sley_gitleaks_scan_text "$cleaned" --redact --no-banner --verbose --config "$cfg" || scan_rc=$?
-    _sley_secrets_note_status "$scan_rc"
-    [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-  done
-  return "$rc"
+  _sley_secrets_scan_text "$cleaned" "${extra_configs[@]+"${extra_configs[@]}"}"
 }
 
 _sley_secrets_replay_scan_output() {
@@ -1239,15 +1259,17 @@ _sley_secrets_print_failed_scan_output() {
   _sley_secrets_replay_scan_output "$stderr_file" >&2
 }
 
-_sley_secrets_print_failed_message_output() {
-  local scan_rc="$1" diagnostics_file="$2" diagnostics=""
-  [[ "$scan_rc" -eq 0 || ! -s "$diagnostics_file" ]] && return 0
+_sley_secrets_print_failed_text_output() {
+  local scan_rc="$1" findings_file="$2" diagnostics_file="$3" diagnostics=""
+  [[ "$scan_rc" -eq 0 ]] && return 0
   # The historical message path used command substitution around merged
   # stdout/stderr. Bash therefore removed every trailing newline before Sley
   # emitted exactly one. Read with the same shell primitive so parallel output
   # buffering cannot subtly change commit-hook diagnostics.
   diagnostics=$(<"$diagnostics_file")
-  [[ -n "$diagnostics" ]] && printf '%s\n' "$diagnostics" >&2
+  [[ -z "$diagnostics" ]] || printf '%s\n' "$diagnostics" >&2
+  # Only the base policy keeps its findings apart, in a file of their own.
+  [[ ! -s "$findings_file" ]] || _sley_secrets_print_rules <"$findings_file" >&2
 }
 
 _sley_secrets_parallel_job_is_active() {
@@ -1461,7 +1483,7 @@ _sley_secrets_parallel_create_output_files() {
   old_umask=$(builtin umask) || return 1
   builtin umask 077 || return 1
   for ((index = 0; index < output_count; index++)); do
-    for stream in stdout stderr; do
+    for stream in stdout stderr sent; do
       output="$path/$stream.$index"
       if : >"$output"; then
         _sley_secrets_parallel_output_files+=("$output")
@@ -1508,7 +1530,7 @@ _sley_secrets_scan_batch() {
   local scan_mode="$1" scan_input="$2" gitleaks_executable="$3"
   local combine_diagnostics="$4"
   shift 4
-  local rc=0 scan_rc item stdout_file stderr_file pid index offset
+  local rc=0 scan_rc item stdout_file stderr_file sent_file pid index offset
   local -a items=("$@")
   local -a gitleaks_args
   case "$scan_mode" in
@@ -1516,7 +1538,7 @@ _sley_secrets_scan_batch() {
       _sley_gitleaks_args
       gitleaks_args=("${_SLEY_GITLEAKS_ARGS[@]}")
       ;;
-    message) ;;
+    text) ;;
     *) return 2 ;;
   esac
 
@@ -1539,19 +1561,28 @@ _sley_secrets_scan_batch() {
     # to stderr; preserve that contract while parallel scans retain distinct,
     # declaration-ordered stdout/stderr replay.
     {
-      if [[ "$scan_mode" == message ]]; then
+      if [[ "$scan_mode" == text ]]; then
+        # A process substitution keeps gitleaks as the direct tracked child.
+        # Backgrounding a shell wrapper instead would let cancellation reap the
+        # wrapper and orphan the scanner that actually holds the text. When the
+        # scanner is gone, the writer ends too. A here-string would need a
+        # temporary file, and a full disk would look like a finding. Nobody
+        # sees the writer's status, so it marks that all of the text is out.
+        sent_file="$_sley_secrets_parallel_scratch_dir/sent.$offset"
+        : >|"$sent_file"
         if [[ -z "$item" ]]; then
           _sley_gitleaks_args
-          gitleaks_args=("${_SLEY_GITLEAKS_ARGS[@]}" --verbose)
+          "$gitleaks_executable" stdin "${_SLEY_GITLEAKS_ARGS[@]}" --verbose \
+            < <(printf '%s\n' "$scan_input" && printf 'all\n' >|"$sent_file") \
+            >|"$stdout_file" 2>|"$stderr_file" &
         else
-          gitleaks_args=(--redact --no-banner --verbose --config "$item")
+          # Findings of an earlier wave must not stay in the reused slot.
+          : >|"$stdout_file"
+          "$gitleaks_executable" stdin --redact --no-banner --verbose \
+            --config "$item" \
+            < <(printf '%s\n' "$scan_input" && printf 'all\n' >|"$sent_file") \
+            >|"$stderr_file" 2>&1 &
         fi
-        # A here-string preserves the old `printf '%s\n'` input bytes while
-        # keeping gitleaks as the direct tracked child. Backgrounding a shell
-        # wrapper instead would let cancellation reap the wrapper and orphan
-        # the scanner that actually holds the commit message.
-        "$gitleaks_executable" stdin "${gitleaks_args[@]}" <<<"$scan_input" \
-          >|"$stderr_file" 2>&1 &
       elif [[ "$combine_diagnostics" == 1 ]]; then
         "$gitleaks_executable" dir "${gitleaks_args[@]}" -- "$item" </dev/null \
           >|"$stderr_file" 2>&1 &
@@ -1598,8 +1629,14 @@ _sley_secrets_scan_batch() {
       return 0
     fi
     _sley_secrets_parallel_pids[index]=""
-    if [[ "$scan_mode" == message ]]; then
-      _sley_secrets_print_failed_message_output "$scan_rc" "$stderr_file"
+    if [[ "$scan_mode" == text ]]; then
+      sent_file="$_sley_secrets_parallel_scratch_dir/sent.$offset"
+      if [[ "$scan_rc" -eq 0 && ! -s "$sent_file" ]]; then
+        scan_rc=2
+        _sley_die "gitleaks did not read the whole text" || true
+      fi
+      _sley_secrets_print_failed_text_output \
+        "$scan_rc" "$stdout_file" "$stderr_file"
     else
       _sley_secrets_print_failed_scan_output "$scan_rc" "$stdout_file" "$stderr_file"
     fi
@@ -1679,10 +1716,10 @@ _sley_secrets_scan_parallel() {
   # authored cross-stream order. Keep that compatibility behavior; only true
   # parallel waves use the split-descriptor replay contract.
   [[ "$jobs" -ne 1 ]] || combine_diagnostics=1
-  # Commit-message scans historically merged scanner streams before surfacing
+  # Text scans historically merged scanner streams before surfacing
   # a failure. Keep that contract for concurrent waves too; deterministic item
   # replay still preserves base/config declaration order.
-  [[ "$scan_mode" != message ]] || combine_diagnostics=1
+  [[ "$scan_mode" != text ]] || combine_diagnostics=1
 
   # Every scheduled scan uses the cancellable ownership protocol. Resolve the
   # filesystem primitives up front and fail before launching a scanner if exact
@@ -1842,8 +1879,8 @@ _sley_secrets_run() {
   fi
   _sley_init_repo || return $?
   _sley_parse_scope "$@" || return $?
-  local files runnable staged_files file rc=0 out scan_rc worktree_cancelled=0
-  local -a worktree_files=()
+  local files runnable staged_files staged_text file cfg rc=0 scan_rc scan_cancelled=0
+  local -a worktree_files=() extra_configs=()
   declare -A _scanned_set=()
   files=$(_sley_selected_files) || return 2
   _sley_warn_out_of_scope "$files"
@@ -1861,9 +1898,12 @@ _sley_secrets_run() {
     _sley_die "gitleaks not found"
     return 2
   }
-  local -a gitleaks_args
-  _sley_gitleaks_args
-  gitleaks_args=("${_SLEY_GITLEAKS_ARGS[@]}")
+  # Extra secrets configs: independent gitleaks passes over the same staged and
+  # worktree inputs. Base sley returns none, so this is a no-op unless an
+  # extension opts in.
+  while IFS= read -r cfg; do
+    [[ -n "$cfg" ]] && extra_configs+=("$cfg")
+  done < <(_sley_secrets_extra_config_list "$extension_dir")
   declare -A _staged_set
   if [[ -n "$staged_files" ]]; then
     while IFS= read -r file; do
@@ -1874,35 +1914,26 @@ _sley_secrets_run() {
     # worktree copy was later edited or deleted. Index-staged DELETES are not
     # scanned — `--diff-filter=ACMT` excludes them upstream of this code path,
     # and there is no staged blob to read for a deletion.
-    # `pipefail` is forced inside a subshell so a `git diff` failure cannot be
-    # masked by a clean gitleaks run; the outer rc still captures the result.
     local -a _SLEY_ARRAY
     _sley_to_array "$staged_files"
     for file in "${_SLEY_ARRAY[@]}"; do
       _scanned_set["$file"]=1
     done
-    if out=$(
-      (
-        set -o pipefail
-        _sley_staged_scan_text "${_SLEY_ARRAY[@]}" |
-          gitleaks stdin "${gitleaks_args[@]}"
-      ) 2>&1
-    ); then
-      scan_rc=0
+    scan_rc=0
+    if staged_text=$(_sley_staged_scan_text "${_SLEY_ARRAY[@]}"); then
+      _sley_secrets_scan_text "$staged_text" \
+        "${extra_configs[@]+"${extra_configs[@]}"}" || scan_rc=$?
+      [[ "$scan_cancelled" -eq 0 ]] || return "$scan_rc"
     else
+      # A diff that Git could not write in full must not pass as clean.
       scan_rc=$?
+      _sley_secrets_note_status "$scan_rc"
     fi
-    _sley_secrets_note_status "$scan_rc"
-    if [[ "$scan_rc" -ne 0 ]]; then
-      [[ -n "$out" ]] && printf '%s\n' "$out" >&2
-      # MAX-preserve at the outer aggregator too. The inner functions
-      # (`_sley_secrets_scan_batch`, `_sley_secrets_scan_worktree_files`)
-      # already preserve max severity inside their own loops, but a higher
-      # severity from this staged-blob scan must not be downgraded by a
-      # later "leaks found" (rc=1) from the worktree scan below — the very
-      # severity-downgrade bug the inner fixes claimed to eliminate.
-      [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-    fi
+    # MAX-preserve at the outer aggregator too. The inner functions already
+    # preserve max severity inside their own loops, but a higher severity from
+    # this staged-blob scan must not be downgraded by a later "leaks found"
+    # (rc=1) from the worktree scan below.
+    [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
   fi
   if [[ "$_SLEY_SCOPE_CHANGE" != "staged" ]]; then
     # Path-scoped and non-staged scans intentionally use selected worktree
@@ -1941,22 +1972,18 @@ _sley_secrets_run() {
   # inside `_sley_secrets_scan_worktree_files` itself.
   scan_rc=0
   _sley_secrets_scan_worktree_files \
-    --cancellation-output worktree_cancelled "${worktree_files[@]}" || scan_rc=$?
+    --cancellation-output scan_cancelled "${worktree_files[@]}" || scan_rc=$?
   [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
   # A parallel scan restores the caller's traps before returning. Its explicit
   # cancellation bit, rather than the overloaded scanner status, decides
   # whether an extension pass may start after the base scan.
-  [[ "$worktree_cancelled" -eq 0 ]] || return "$scan_rc"
-  # Extra secrets configs: independent gitleaks passes (e.g. an overlay's
-  # forbidden-vocabulary rules) over the same staged + worktree inputs. Base
-  # sley returns none, so this is a no-op unless an extension opts in.
-  local _cfg
-  while IFS= read -r _cfg; do
-    [[ -n "$_cfg" ]] || continue
+  [[ "$scan_cancelled" -eq 0 ]] || return "$scan_rc"
+  for cfg in "${extra_configs[@]+"${extra_configs[@]}"}"; do
     scan_rc=0
-    _sley_secrets_scan_extra_config "$_cfg" "$staged_files" "${worktree_files[@]}" || scan_rc=$?
+    _sley_secrets_scan_extra_config \
+      "$cfg" "${worktree_files[@]+"${worktree_files[@]}"}" || scan_rc=$?
     [[ "$scan_rc" -gt "$rc" ]] && rc=$scan_rc
-  done < <(_sley_secrets_extra_config_list "$extension_dir")
+  done
   if [[ "$rc" -eq 0 ]]; then
     _sley_print_file_summary "sley secrets: scanned" "${#_scanned_set[@]}"
   fi
