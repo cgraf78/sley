@@ -2368,6 +2368,50 @@ _assert_eq "secrets: a failing git diff is not a clean scan" failed "$(
   cd / && GIT_DIR=/nonexistent _sley_staged_scan_text removal.txt >/dev/null 2>&1 && echo clean || echo failed
 )"
 
+# The staged text has no file name, so a finding must at least name its rule.
+_assert_contains "secrets: the staged scan names what it finds" \
+  "stdin --redact --no-banner --verbose" "$(cat "$MOCK_LOG")"
+
+# The commit contains the staged file, whatever became of it in the checkout.
+printf 'SECRET_IN_DELETED\n' >"$repo/deleted.txt"
+(cd "$repo" && git add deleted.txt && rm deleted.txt)
+: >"$MOCK_LOG"
+PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_exit "secrets: a staged file missing from the checkout scans" 0 "$__SLEY_RC"
+_assert_contains "secrets: a staged file missing from the checkout is scanned" \
+  "SECRET_IN_DELETED" "$(cat "$MOCK_LOG")"
+
+# Git takes a file for text when its first NUL byte comes late enough.
+{
+  for ((i = 0; i < 400; i++)); do printf 'a line of ordinary text %s\n' "$i"; done
+  printf 'NUL\0SECRET_AFTER_NUL\n'
+} >"$repo/late-nul.txt"
+(cd "$repo" && git add late-nul.txt)
+: >"$MOCK_LOG"
+PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_exit "secrets: staged text with a NUL byte scans" 0 "$__SLEY_RC"
+_assert_contains "secrets: text after a NUL byte is scanned" \
+  "NUL SECRET_AFTER_NUL" "$(cat "$MOCK_LOG")"
+_assert_not_contains "secrets: a NUL byte causes no shell warning" "null byte" "$__SLEY_OUT"
+
+# A diff that stops half way must not count as scanned.
+real_git=$(command -v git)
+cat >"$mockbin/git" <<MOCK
+#!/usr/bin/env bash
+case " \$* " in
+  *" --no-ext-diff "*)
+    printf 'diff --git a/f b/f\n+half of it\n'
+    exit 128
+    ;;
+esac
+exec '$real_git' "\$@"
+MOCK
+chmod +x "$mockbin/git"
+PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_exit "secrets: an incomplete staged diff fails the scan" 128 "$__SLEY_RC"
+_assert_not_contains "secrets: an incomplete staged diff is not reported as scanned" \
+  "sley secrets: scanned" "$__SLEY_OUT"
+
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 export MOCK_LOG="$repo/gitleaks.log"
@@ -5027,7 +5071,7 @@ _assert_exit "check: direct run keeps exit 2 after a lint exit 2" 2 "$__SLEY_RC"
 _assert_not_contains "check: direct run still skips validation after a lint exit 2" \
   "repo validation failed" "$__SLEY_OUT"
 
-# Extra secrets configs (e.g. an overlay's vocabulary rules) are separate
+# Extra secrets configs (e.g. an extension's own rules) are separate
 # gitleaks invocations; their findings must survive another scan's exit 2.
 _gate_mock_gitleaks_configs() {
   local bin="$1"
@@ -6449,7 +6493,7 @@ unset OUTER_MOCK_LOG
 echo "=== sley: secrets extra configs + commit-message scan ==="
 
 # Mock gitleaks that logs its args, captures stdin, and simulates a finding
-# (exit 1) whenever the extra meta config is passed via --config. Written into
+# (exit 1) whenever the extra config is passed via --config. Written into
 # $mockbin by each block below.
 _emc_write_mock() {
   cat >"$1/gitleaks" <<'MOCK'
@@ -6483,12 +6527,12 @@ MOCK
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 ext=$(_tmpdir)
-metacfg="$repo/meta-vocab.toml"
-: >"$metacfg"
+extra_config="$repo/extra-policy.toml"
+: >"$extra_config"
 cat >"$ext/80-extra.sh" <<EOF
-_sley_hook_secrets_extra_configs() { printf '%s\n' '$metacfg'; }
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config'; }
 EOF
-export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_LEAK_CONFIG="$metacfg"
+export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_LEAK_CONFIG="$extra_config"
 : >"$MOCK_LOG"
 : >"$MOCK_STDIN"
 _emc_write_mock "$mockbin"
@@ -6502,7 +6546,24 @@ _assert_exit "secrets extra: extra-config finding blocks the commit" 1 "$__EMC_R
 _assert_contains "secrets extra: base staged pass ran without the extra config" \
   "gitleaks:stdin --redact --no-banner" "$(cat "$MOCK_LOG")"
 _assert_contains "secrets extra: extra config pass ran with --verbose --config" \
-  "--verbose --config $metacfg" "$(cat "$MOCK_LOG")"
+  "--verbose --config $extra_config" "$(cat "$MOCK_LOG")"
+
+# A one-job limit runs the passes one after the other and must not lose one.
+: >"$MOCK_LOG"
+: >"$MOCK_STDIN"
+SLEY_SECRETS_JOBS=1 SLEY_EXTENSION_DIR="$ext" PATH="$mockbin:$PATH" \
+  _run_sley "$repo" secrets --commit
+_assert_exit "secrets extra: one job still blocks on an extra-config finding" 1 "$__SLEY_RC"
+_assert_eq "secrets extra: one job gives both passes the staged text" 2 \
+  "$(grep -c '^+token = "changed"$' "$MOCK_STDIN")"
+
+# Newer text in the checkout must pass the extra config as well.
+printf 'token = "newer"\n' >"$repo/f.py"
+: >"$MOCK_LOG"
+SLEY_EXTENSION_DIR="$ext" PATH="$mockbin:$PATH" _run_sley "$repo" secrets
+_assert_exit "secrets extra: an extra-config finding blocks unstaged text" 1 "$__SLEY_RC"
+_assert_contains "secrets extra: the extra config scans the changed file" \
+  "gitleaks:dir --redact --no-banner --verbose --config $extra_config -- f.py" "$(cat "$MOCK_LOG")"
 
 # --- no extension: no extra pass, scan passes ------------------------------
 repo=$(_new_repo)
@@ -6526,12 +6587,12 @@ _assert_not_contains "secrets extra: no extension -> no extra --config pass" \
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 ext=$(_tmpdir)
-metacfg="$repo/meta-vocab.toml"
-: >"$metacfg"
+extra_config="$repo/extra-policy.toml"
+: >"$extra_config"
 cat >"$ext/80-extra.sh" <<EOF
-_sley_hook_secrets_extra_configs() { printf '%s\n' '$metacfg'; }
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config'; }
 EOF
-export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_LEAK_CONFIG="$metacfg"
+export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_LEAK_CONFIG="$extra_config"
 : >"$MOCK_LOG"
 : >"$MOCK_STDIN"
 _emc_write_mock "$mockbin"
@@ -6541,6 +6602,143 @@ __EMC_RC=$?
 _assert_exit "secrets message: extra-config finding blocks the message" 1 "$__EMC_RC"
 _assert_contains "secrets message: message text reached gitleaks stdin" \
   "fix parser bug per policy" "$(cat "$MOCK_STDIN")"
+
+# --- a refusal must not print what stands beside a finding ------------------
+# gitleaks blanks only the secret that a finding is about. The text around it
+# can hold another secret, and the output of a refusal ends up in logs.
+repo=$(_new_repo)
+mockbin=$(_mock_bin)
+ext=$(_tmpdir)
+no_ext=$(_tmpdir)
+extra_config="$repo/extra-policy.toml"
+: >"$extra_config"
+cat >"$ext/80-extra.sh" <<EXT
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config'; }
+EXT
+cat >"$mockbin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+label=base
+case " $* " in
+  *" --config "*) label=extra ;;
+esac
+[[ " $* " == *" --redact "* ]] || label+=-in-clear
+printf 'Finding:     %s REDACTED beside NEIGHBOR\nRuleID: password=NEIGHBOR\n' "$label"
+printf 'Secret:      REDACTED\nRuleID:      rule-%s\nEntropy:     4.2\n' "$label"
+printf 'Required:    other-rule:7:NEIGHBOR\n\n'
+printf 'Finding:     %s NEIGHBOR of a second finding\nRuleID:      second-%s\n' "$label" "$label"
+printf 'leaks found by %s\n' "$label" >&2
+exit 1
+MOCK
+chmod +x "$mockbin/gitleaks"
+printf 'staged\n' >"$repo/f.txt"
+(cd "$repo" && git add f.txt)
+printf 'message\n' >"$repo/msg"
+for hide_scan in --commit "--message-file $repo/msg"; do
+  for hide_case in "$no_ext 1" "$no_ext 2" "$ext 1" "$ext 2"; do
+    # shellcheck disable=SC2086 # The scan is an option with or without a path.
+    SLEY_EXTENSION_DIR="${hide_case% *}" SLEY_SECRETS_JOBS="${hide_case##* }" \
+      PATH="$mockbin:$PATH" _run_sley "$repo" secrets $hide_scan
+    hide_case="${hide_scan%% *}, extra policy: $([[ "$hide_case" == "$ext "* ]] && echo yes || echo no), jobs: ${hide_case##* }"
+    _assert_exit "secrets finding text: refuses ($hide_case)" 1 "$__SLEY_RC"
+    _assert_not_contains "secrets finding text: hides the neighbors of a secret ($hide_case)" \
+      "base REDACTED beside" "$__SLEY_OUT"
+    _assert_eq "secrets finding text: names each rule ($hide_case)" \
+      $'leaks found by base\nRuleID:      rule-base\nRuleID:      second-base' \
+      "$(grep -E '^(RuleID|leaks).*base' <<<"$__SLEY_OUT")"
+    _assert_not_contains "secrets finding text: every pass blanks the secret ($hide_case)" \
+      "in-clear" "$__SLEY_OUT"
+    case "$hide_case" in
+      *"policy: no"*)
+        _assert_not_contains "secrets finding text: hides later lines too ($hide_case)" \
+          NEIGHBOR "$__SLEY_OUT"
+        ;;
+      *)
+        # An extra policy shows the text of its findings.
+        _assert_contains "secrets finding text: an extra policy shows the text ($hide_case)" \
+          "extra REDACTED beside NEIGHBOR" "$__SLEY_OUT"
+        ;;
+    esac
+  done
+done
+
+# What gitleaks logs still explains a failure in the middle of a finding.
+cat >"$mockbin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+printf 'Finding:     half a finding with NEIGHBOR\n'
+printf 'gitleaks broke\n' >&2
+exit 3
+MOCK
+for hide_jobs in 1 2; do
+  SLEY_EXTENSION_DIR="$ext" SLEY_SECRETS_JOBS="$hide_jobs" \
+    PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+  _assert_exit "secrets finding text: a scanner that breaks fails (jobs: $hide_jobs)" 3 "$__SLEY_RC"
+  _assert_eq "secrets finding text: a scanner that breaks is explained (jobs: $hide_jobs)" 2 \
+    "$(grep -c '^gitleaks broke$' <<<"$__SLEY_OUT")"
+done
+
+# A scan that saw only a part of the text is not clean, whatever gitleaks says.
+cat >"$mockbin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+pass=base
+case " $* " in
+  *" --config "*) pass=extra ;;
+esac
+[[ "$pass" == "$MOCK_STOPS_EARLY" ]] || cat >/dev/null
+IFS= read -r _
+exit 0
+MOCK
+# Longer than any pipe holds, so that a part of it stays with the writer.
+printf 'a line of text %0100d\n' {1..20000} | tee "$repo/f.txt" >"$repo/long-msg"
+(cd "$repo" && git add f.txt)
+for hide_scan in --commit "--message-file $repo/long-msg"; do
+  for hide_case in "$no_ext base 1" "$ext base 1" "$ext extra 1" "$ext base 2" "$ext extra 2"; do
+    # shellcheck disable=SC2086 # The scan is an option with or without a path.
+    MOCK_STOPS_EARLY=$(cut -d' ' -f2 <<<"$hide_case") \
+      SLEY_EXTENSION_DIR="${hide_case%% *}" SLEY_SECRETS_JOBS="${hide_case##* }" \
+      PATH="$mockbin:$PATH" _run_sley "$repo" secrets $hide_scan
+    hide_label="extra policy: $([[ "$hide_case" == "$ext "* ]] && echo yes || echo no), stops: ${hide_case#* }"
+    if [[ "$__SLEY_RC" -ne 0 ]]; then
+      _pass "secrets: a partly read text is refused (${hide_scan%% *}, $hide_label)"
+    else
+      _fail "secrets: a partly read text passed (${hide_scan%% *}, $hide_label)"
+    fi
+  done
+done
+
+printf 'staged\n' >"$repo/f.txt"
+(cd "$repo" && git add f.txt)
+
+# More passes than jobs reuse the output of a finished pass.
+cat >"$ext/80-extra.sh" <<EXT
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config' '$extra_config'; }
+EXT
+cat >"$mockbin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+case " $* " in
+  *" --config "*) printf 'extra found it\n' ;;
+  *) printf 'RuleID:      base-rule\n' ;;
+esac
+exit 1
+MOCK
+SLEY_EXTENSION_DIR="$ext" SLEY_SECRETS_JOBS=2 \
+  PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_eq "secrets finding text: each pass is reported once" \
+  $'RuleID:      base-rule\nextra found it\nextra found it' "$__SLEY_OUT"
+
+# Without a scratch directory the passes run in turn instead of not at all.
+cat >"$mockbin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+printf 'pass\n' >>"$MOCK_LOG"
+MOCK
+: >"$MOCK_LOG"
+TMPDIR="$repo/missing" SLEY_EXTENSION_DIR="$ext" SLEY_SECRETS_JOBS=2 \
+  PATH="$mockbin:$PATH" _run_sley "$repo" secrets --commit
+_assert_exit "secrets extra: a missing TMPDIR does not stop the scan" 0 "$__SLEY_RC"
+_assert_eq "secrets extra: a missing TMPDIR keeps every policy" 3 "$(grep -c pass "$MOCK_LOG")"
 
 # --- message cleaning: cut the commit -v scissors region, KEEP # comments -----
 # Git's non-interactive cleanup (`-m`/`-F`, and the commit-msg hook input) is
@@ -6608,13 +6806,13 @@ _assert_exit "secrets message: base-config finding blocks the message" 1 "$__EMC
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 ext=$(_tmpdir)
-metacfg="$repo/meta-vocab.toml"
-: >"$metacfg"
+extra_config="$repo/extra-policy.toml"
+: >"$extra_config"
 : >"$repo/.gitleaks.toml"
 cat >"$ext/80-extra.sh" <<EOF
-_sley_hook_secrets_extra_configs() { printf '%s\n' '$metacfg'; }
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config'; }
 EOF
-export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_RC2_CONFIG="$repo/.gitleaks.toml" MOCK_RC1_CONFIG="$metacfg"
+export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_RC2_CONFIG="$repo/.gitleaks.toml" MOCK_RC1_CONFIG="$extra_config"
 : >"$MOCK_LOG"
 : >"$MOCK_STDIN"
 _emc_write_mock2 "$mockbin"
@@ -6775,13 +6973,13 @@ case " $* " in
   *" --config "*) label=extra ;;
 esac
 cat >/dev/null
-printf 'stdout:%s\n' "$label"
+printf 'RuleID:      %s\n' "$label"
 printf 'stderr:%s\n\n\n' "$label" >&2
 exit 1
 MOCK
 chmod +x "$mockbin/gitleaks"
 printf 'ordinary message\n' >"$repo/msg"
-printf 'stdout:base\nstderr:base\nstdout:extra\nstderr:extra\n' >"$repo/expected-stderr"
+printf '%s\n' stderr:base 'RuleID:      base' 'RuleID:      extra' stderr:extra >"$repo/expected-stderr"
 (cd "$repo" && GIT_CONFIG_GLOBAL="$repo/.gitconfig-test" \
   SLEY_EXTENSION_DIR="$ext" PATH="$mockbin:$PATH" \
   "$SLEY" secrets --message-file "$repo/msg" \
@@ -6910,12 +7108,12 @@ _assert_file_content "secrets message: signal-shaped scanner status does not ski
 repo=$(_new_repo)
 mockbin=$(_mock_bin)
 ext=$(_tmpdir)
-metacfg="$repo/meta-vocab.toml"
-: >"$metacfg"
+extra_config="$repo/extra-policy.toml"
+: >"$extra_config"
 cat >"$ext/80-extra.sh" <<EOF
-_sley_hook_secrets_extra_configs() { printf '%s\n' '$metacfg'; }
+_sley_hook_secrets_extra_configs() { printf '%s\n' '$extra_config'; }
 EOF
-export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_RC1_CONFIG="$metacfg" MOCK_RC2_CONFIG="/none"
+export MOCK_LOG="$repo/gl.log" MOCK_STDIN="$repo/gl.stdin" MOCK_RC1_CONFIG="$extra_config" MOCK_RC2_CONFIG="/none"
 : >"$MOCK_LOG"
 : >"$MOCK_STDIN"
 _emc_write_mock2 "$mockbin"
@@ -6926,7 +7124,7 @@ __EMC_OUT=$(cd "$repo" && GIT_CONFIG_GLOBAL="$repo/.gitconfig-test" SLEY_EXTENSI
 __EMC_RC=$?
 _assert_exit "secrets extra: worktree extra-config finding blocks" 1 "$__EMC_RC"
 _assert_contains "secrets extra: extra config runs a worktree (dir) pass" \
-  "dir --redact --no-banner --verbose --config $metacfg -- w.py" "$(cat "$MOCK_LOG")"
+  "dir --redact --no-banner --verbose --config $extra_config -- w.py" "$(cat "$MOCK_LOG")"
 
 # --- --message-file requires an argument -----------------------------------
 repo=$(_new_repo)
