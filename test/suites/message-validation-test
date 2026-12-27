@@ -192,6 +192,25 @@ _assert_contains "template provider: extra colon section leaves Summary empty" \
   "'Summary' section is empty" "$__SLEY_OUT"
 
 cat >"$message" <<'EOF'
+Keep Markdown sections isolated
+
+## Summary
+
+## Notes
+
+This belongs only to Notes.
+
+## Testing
+
+- focused suite
+EOF
+_run_validation --template "$template" --message-file "$message"
+_assert_exit "template provider: extra Markdown section ends required content" \
+  1 "$__SLEY_RC"
+_assert_contains "template provider: extra Markdown section leaves Summary empty" \
+  "'Summary' section is empty" "$__SLEY_OUT"
+
+cat >"$message" <<'EOF'
 ## Summary
 
 - no title precedes the first section

@@ -137,6 +137,17 @@ SLEY_TEST_HOOK_NAME="pre-commit" \
   "$git_hooks/pre-commit" >/dev/null 2>&1 || rc=$?
 _assert_exit "git hooks: preserve a consumer gate failure" 9 "$rc"
 
+# Without an override, each launcher has to find the gate next to itself.
+for hook_name in pre-commit pre-merge-commit pre-applypatch; do
+  : >"$sley_log"
+  rc=0
+  SLEY_TEST_LOG="$sley_log" SLEY_TEST_RC=7 PATH="$mock_bin:$PATH" \
+    "$git_hooks/$hook_name" >/dev/null 2>&1 || rc=$?
+  _assert_exit "git hooks: $hook_name preserves the default gate's status" 7 "$rc"
+  _assert_file_content "git hooks: $hook_name runs the default gate" \
+    "ready --fix --commit" "$sley_log"
+done
+
 git_dir=$(_tmpdir)
 message=$(_tmpdir)/message
 printf 'ordinary commit\n' >"$message"
@@ -188,6 +199,28 @@ SLEY_TEST_HOOK_NAME="prepare-commit-msg" \
   "$git_hooks/prepare-commit-msg" "$message"
 _assert_file_content "prepare hook: generated reverts run readiness" \
   "prepare-commit-msg:" "$gate_log"
+
+# Git gives the revert of a revert, and `git revert --reference`, other titles.
+for revert_title in 'Reapply "an earlier change"' \
+  '# *** SAY WHY WE ARE REVERTING ON THE TITLE LINE ***'; do
+  printf '%s\n\nThis reverts commit 0123456789abcdef.\n' "$revert_title" >"$message"
+  : >"$sley_log"
+  rc=0
+  SLEY_TEST_GIT_DIR="$git_dir" SLEY_TEST_GIT_LOG="$git_log" \
+    SLEY_TEST_LOG="$sley_log" SLEY_TEST_RC=7 PATH="$mock_bin:$PATH" \
+    "$git_hooks/prepare-commit-msg" "$message" >/dev/null 2>&1 || rc=$?
+  _assert_exit "prepare hook: default gate can refuse: $revert_title" 7 "$rc"
+  _assert_file_content "prepare hook: runs the default gate: $revert_title" \
+    "ready --fix --commit" "$sley_log"
+done
+
+printf 'Undo the change by hand\n\nThis reverts commit 0123.\n' >"$message"
+: >"$sley_log"
+SLEY_TEST_GIT_DIR="$git_dir" SLEY_TEST_GIT_LOG="$git_log" \
+  SLEY_TEST_LOG="$sley_log" PATH="$mock_bin:$PATH" \
+  "$git_hooks/prepare-commit-msg" "$message"
+_assert_file_content "prepare hook: a message with an own title skips readiness" \
+  "" "$sley_log"
 
 echo "=== sley: real Git hook lifecycle ==="
 
@@ -255,6 +288,23 @@ SLEY_TEST_HOOK_NAME=prepare-commit-msg \
   _lifecycle_git cherry-pick "$lifecycle_sequencer_commit" >/dev/null
 _assert_file_content "Git lifecycle: sequencer invokes prepare-commit-msg gate" \
   "prepare-commit-msg:" "$lifecycle_gate_log"
+
+# Git chooses the wording of these messages, so ask the installed one.
+revert_steps=("revert" "revert of the revert")
+revert_help=$(_lifecycle_git revert -h 2>&1) || true
+# Git has this option since 2.37.
+[[ "$revert_help" != *reference* ]] || revert_steps+=("revert with --reference")
+for revert_step in "${revert_steps[@]}"; do
+  revert_args=(--no-edit)
+  [[ "$revert_step" != *--reference ]] || revert_args+=(--reference)
+  : >"$lifecycle_gate_log"
+  SLEY_TEST_HOOK_NAME=prepare-commit-msg \
+    SLEY_TEST_GATE_LOG="$lifecycle_gate_log" \
+    SLEY_GIT_COMMIT_GATE="$mock_bin/custom-gate" \
+    _lifecycle_git revert "${revert_args[@]}" HEAD >/dev/null
+  _assert_file_content "Git lifecycle: a $revert_step invokes the gate" \
+    "prepare-commit-msg:" "$lifecycle_gate_log"
+done
 
 echo "=== sley: generic Git commit-message hook ==="
 
@@ -391,6 +441,33 @@ SLEY_TEST_LOG="$sley_log" \
   PATH="$mock_bin:$PATH" \
   "$sapling_gate"
 _assert_file_content "sapling gate: HG_ARGS participates in skip decisions" "" "$sley_log"
+
+# Every command that writes commits must reach the gate, also when one of its
+# arguments merely contains the text of an option that skips it.
+for sapling_args in \
+  "record" "continue" "backout -r topic" "fold --from topic" "split" \
+  "import change-n.patch" "histedit topic-a" \
+  "rebase -s topic-a -d main-n" "rebase --continue" \
+  "graft -r topic-n" "graft --continue" \
+  "absorb" "absorb topic-n" "amend"; do
+  : >"$sley_log"
+  rc=0
+  # shellcheck disable=SC2086 # Each case is a list of words without spaces.
+  SLEY_TEST_LOG="$sley_log" SLEY_TEST_RC=7 SLEY_TEST_SL_STATUS="M changed.cpp" \
+    PATH="$mock_bin:$PATH" "$sapling_gate" $sapling_args >/dev/null 2>&1 || rc=$?
+  _assert_exit "sapling gate: can refuse: $sapling_args" 7 "$rc"
+  _assert_file_content "sapling gate: runs readiness: $sapling_args" \
+    "ready --fix --commit" "$sley_log"
+done
+
+# What Sapling cannot tell must be checked rather than skipped.
+for sapling_command in amend absorb; do
+  : >"$sley_log"
+  SLEY_TEST_LOG="$sley_log" SLEY_TEST_SL_STATUS_RC=1 PATH="$mock_bin:$PATH" \
+    "$sapling_gate" "$sapling_command"
+  _assert_file_content "sapling gate: $sapling_command runs readiness after a failed status" \
+    "ready --fix --commit" "$sley_log"
+done
 
 rc=0
 sapling_missing_output=$(PATH="$missing_bin" "$sapling_gate" commit 2>&1) || rc=$?
