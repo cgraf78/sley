@@ -1578,6 +1578,61 @@ else
   _fail "ready --fix filtered hash: probe did not restore original CRLF bytes"
 fi
 
+echo "=== sley: ready --fix --commit keeps unstaged work when a copy fails ==="
+
+# The copy of a partly staged file is all that brings unstaged work back.
+repo=$(_new_repo)
+mockbin=$(_mock_bin)
+copy_tmp=$(_tmpdir)
+export MOCK_LOG="$repo/autoformat.log" MOCK_CP_FAIL=""
+real_cp=$(command -v cp)
+cat >"$mockbin/autoformat" <<'MOCK'
+#!/usr/bin/env bash
+printf 'autoformat:%s\n' "$*" >>"$MOCK_LOG"
+for file in "$@"; do
+  [[ "$file" == *clean.py ]] || printf '# formatted\n' >>"$file"
+done
+MOCK
+cat >"$mockbin/cp" <<MOCK
+#!/usr/bin/env bash
+# Fail the copy that is made ("backup") or the one that brings it back.
+case "\$MOCK_CP_FAIL:\${*: -1}" in
+  backup:*sley-fix-bak.* | restore:*partial.py) exit 1 ;;
+esac
+exec '$real_cp' "\$@"
+MOCK
+chmod +x "$mockbin/autoformat" "$mockbin/cp"
+printf 'x = 1\n' | tee "$repo/clean.py" "$repo/partial.py" >/dev/null
+(cd "$repo" && git add clean.py partial.py && git commit -q -m "seed")
+printf 'x = 2\n' | tee "$repo/clean.py" "$repo/partial.py" >/dev/null
+(cd "$repo" && git add clean.py partial.py)
+printf 'x = 3\n' | tee "$repo/clean.py" "$repo/partial.py" >/dev/null
+
+# Two partly staged files, of which only the second needs formatting.
+: >"$MOCK_LOG"
+PATH="$mockbin:$PATH" _run_sley "$repo" ready --fix --commit
+_assert_exit "ready --fix: a second partly staged file is refused" 2 "$__SLEY_RC"
+_assert_contains "ready --fix: the second partly staged file is named" \
+  "partial.py" "$__SLEY_OUT"
+_assert_file_content "ready --fix: the second partly staged file keeps its unstaged work" \
+  "x = 3" "$repo/partial.py"
+
+: >"$MOCK_LOG"
+MOCK_CP_FAIL=backup PATH="$mockbin:$PATH" _run_sley "$repo" ready --fix --commit
+_assert_exit "ready --fix: a file that cannot be copied is refused" 2 "$__SLEY_RC"
+_assert_contains "ready --fix: a file that cannot be copied is named" \
+  "partial.py" "$__SLEY_OUT"
+_assert_file_content "ready --fix: a file that cannot be copied is not formatted" "" "$MOCK_LOG"
+
+MOCK_CP_FAIL=restore TMPDIR="$copy_tmp" PATH="$mockbin:$PATH" \
+  _run_sley "$repo" ready --fix --commit
+_assert_exit "ready --fix: a failed restore stops the commit" 2 "$__SLEY_RC"
+_assert_contains "ready --fix: a failed restore names the copy" \
+  "failed to restore partial.py from backup $copy_tmp/sley-fix-bak." "$__SLEY_OUT"
+_assert_eq "ready --fix: a failed restore keeps the copy" "x = 3" \
+  "$(cat "$copy_tmp"/sley-fix-bak.* 2>/dev/null)"
+unset MOCK_CP_FAIL
+
 echo "=== sley: ready --fix --commit refuses all when any file is partial ==="
 
 # A partial file that would be reformatted refuses the whole run before the
@@ -4986,6 +5041,24 @@ exit "${MOCK_BASE_RC:-0}"
 MOCK
   chmod +x "$bin/gitleaks"
 }
+# A scanner that a signal kills has not finished, whatever its status is.
+gate_killed_bin=$(_gate_tools_bin)
+_gate_mock_autolint "$gate_killed_bin" 0
+cat >"$gate_killed_bin/gitleaks" <<'MOCK'
+#!/usr/bin/env bash
+cat >/dev/null
+kill -KILL "$$"
+MOCK
+chmod +x "$gate_killed_bin/gitleaks"
+for gate_killed_allow in "" secrets; do
+  HOME="$gate_home" PATH="$gate_killed_bin:/usr/bin:/bin" \
+    SLEY_ALLOW_UNAVAILABLE="$gate_killed_allow" \
+    _run_sley "$gate_repo" ready --commit --json --exclude verify
+  _assert_exit "gate: a killed scanner blocks (allowed: '$gate_killed_allow')" 2 "$__SLEY_RC"
+  _assert_contains "gate --json: a killed scanner is an error (allowed: '$gate_killed_allow')" \
+    '"name":"secrets","status":"error","exit_code":137' "$__SLEY_OUT"
+done
+
 gate_extra_ext=$(_tmpdir)
 gate_extra_cfg="$gate_extra_ext/extra.toml"
 : >"$gate_extra_cfg"
@@ -5356,6 +5429,37 @@ _assert_file_content "check: probes structured Checkrun capability" \
   $'capabilities\n--has\nautolint-files0-stdin' "$large_lint_probe"
 _assert_file_missing "check: unsupported bounded input never runs lint" \
   "$large_lint_marker"
+
+# A Checkrun that takes the list from stdin decides, and must have read it all.
+cat >"$mockbin/checkrun" <<'MOCK'
+#!/usr/bin/env bash
+exit 0
+MOCK
+cat >"$mockbin/autolint" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == "--files0-from -" ]] || exit 70
+[[ -n "${LARGE_LINT_UNREAD:-}" ]] || tr '\0' '\n' >"$LARGE_LINT_MARKER"
+exit "${LARGE_LINT_RC:-0}"
+MOCK
+HOME="$home" PATH="$mockbin:$PATH" _run_sley "$repo" check
+_assert_exit "check: a clean large batch passes" 0 "$__SLEY_RC"
+_assert_eq "check: a large batch reaches lint in full" 192 \
+  "$(grep -c '^packages/.*[.]py$' "$large_lint_marker")"
+LARGE_LINT_RC=1 HOME="$home" PATH="$mockbin:$PATH" _run_sley "$repo" check
+_assert_exit "check: findings in a large batch block" 1 "$__SLEY_RC"
+# Longer than any pipe holds (1 MB with 64 KB pages), so that writing it to a
+# reader that left fails.
+large_lint_rc=0
+large_lint_output=$(
+  # shellcheck source=../../lib/sley/hooks.sh
+  source "$SLEY_REPO_ROOT/lib/sley/hooks.sh"
+  # shellcheck disable=SC2030,SC2031 # Only this subshell needs the mocks.
+  export PATH="$mockbin:$PATH" LARGE_LINT_UNREAD=1
+  _sley_hook_lint_bounded "$(printf 'packages/file-%0100d.py\n' {1..10000})" 2>&1
+) || large_lint_rc=$?
+_assert_exit "check: a list that lint did not read in full is an error" 2 "$large_lint_rc"
+_assert_contains "check: a list that lint did not read in full is explained" \
+  "could not stream the complete file list" "$large_lint_output"
 unset LARGE_LINT_ARGMAX_PADDING LARGE_LINT_MARKER
 
 echo "=== sley: lint preflight preserves cancellation status ==="

@@ -12,6 +12,8 @@ _sequencer_state_active() {
     [ -d "$git_dir/rebase-apply" ]
 }
 
+# Git titles a revert `Revert "..."`, the revert of a revert `Reapply "..."`,
+# and one with `--reference` as a comment that the user is to replace.
 _generated_revert_message() {
   local msg_file="$1" first_line="" _="" third_line=""
   [ -f "$msg_file" ] || return 1
@@ -21,13 +23,11 @@ _generated_revert_message() {
     IFS= read -r third_line || [[ -n "$third_line" ]] || return 1
   } <"$msg_file"
   case "$first_line" in
-    "Revert \""*)
-      case "$third_line" in
-        "This reverts commit "*) return 0 ;;
-      esac
+    'Revert "'* | 'Reapply "'* | *'*** SAY WHY WE ARE REVERTING '*)
+      [[ "$third_line" == "This reverts commit "* ]]
       ;;
+    *) return 1 ;;
   esac
-  return 1
 }
 
 # `git cherry-pick`, `git revert`, and conflict-resolved `git rebase
